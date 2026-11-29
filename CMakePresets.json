@@ -41,6 +41,13 @@
       }
     },
     {
+      "name": "prebuilt-deps",
+      "hidden": true,
+      "cacheVariables": {
+        "USE_PRE_BUILT_DEPS": "ON"
+      }
+    },
+    {
       "name": "hyperion-light",
       "hidden": true,
       "cacheVariables": {
@@ -153,6 +160,15 @@
       }
     },
     {
+      "name": "macos-release-ci",
+      "hidden": true,
+      "displayName": "GitHub Actions (release) (clang)",
+      "inherits": [
+        "macos-release",
+        "prebuilt-deps"
+      ]
+    },
+    {
       "name": "macos-debug",
       "displayName": "MacOS (debug) (clang)",
       "description": "Build with Clang with Debug Symbols",
@@ -162,6 +178,15 @@
         "lhs": "${hostSystemName}",
         "rhs": "Darwin"
       }
+    },
+    {
+      "name": "macos-debug-ci",
+      "hidden": true,
+      "displayName": "GitHub Actions (debug) (clang)",
+      "inherits": [
+        "macos-debug",
+        "prebuilt-deps"
+      ]
     },
     {
       "name": "windows-release",
@@ -175,6 +200,12 @@
       }
     },
     {
+      "name": "windows-release-ci",
+      "hidden": true,
+      "displayName": "GitHub Actions (release) (msvc)",
+      "inherits": [ "windows-release", "prebuilt-deps" ]
+    },
+    {
       "name": "windows-relwithdebinfo",
       "displayName": "Windows (RelWithDebInfo) (msvc)",
       "description": "Build with MSVC's CL as Release with Debug Symbols",
@@ -184,6 +215,12 @@
         "lhs": "${hostSystemName}",
         "rhs": "Windows"
       }
+    },
+    {
+      "name": "windows-relwithdebinfo-ci",
+      "hidden": true,
+      "displayName": "GitHub Actions (RelWithDebInfo) (msvc)",
+      "inherits": [ "windows-relwithdebinfo", "prebuilt-deps" ]
     },
     {
       "name": "windows-debug",
@@ -233,6 +270,13 @@
       }
     },
     {
+      "name": "macos-release-ci",
+      "hidden": true,
+      "inherits": [ "macos-release" ],
+      "configurePreset": "macos-release-ci",
+      "targets": "package"
+    },
+    {
       "name": "macos-debug",
       "displayName": "MacOS (debug) (clang)",
       "description": "Build with Clang as Debug",
@@ -243,6 +287,13 @@
         "lhs": "${hostSystemName}",
         "rhs": "Darwin"
       }
+    },
+    {
+      "name": "macos-debug-ci",
+      "hidden": true,
+      "inherits": [ "macos-debug" ],
+      "configurePreset": "macos-debug-ci",
+      "targets": "package"
     },
     {
       "name": "windows-release",
@@ -258,6 +309,13 @@
       }
     },
     {
+      "name": "windows-release-ci",
+      "hidden": true,
+      "inherits": [ "windows-release" ],
+      "configurePreset": "windows-release-ci",
+      "targets": "package"
+    },
+    {
       "name": "windows-relwithdebinfo",
       "displayName": "Windows (RelWithDebInfo) (msvc)",
       "description": "Build with MSVC's CL as Release with Debug Symbols",
@@ -269,6 +327,13 @@
         "lhs": "${hostSystemName}",
         "rhs": "Windows"
       }
+    },
+    {
+      "name": "windows-relwithdebinfo-ci",
+      "hidden": true,
+      "inherits": [ "windows-relwithdebinfo" ],
+      "configurePreset": "windows-relwithdebinfo-ci",
+      "targets": "package"
     },
     {
       "name": "windows-debug",
@@ -306,6 +371,60 @@
         "lhs": "${hostSystemName}",
         "rhs": "Linux"
       }
+    }
+  ],
+  "workflowPresets": [
+    {
+      "name": "macos-release-ci",
+      "steps": [
+        {
+          "type": "configure",
+          "name": "macos-release-ci"
+        },
+        {
+          "type": "build",
+          "name": "macos-release-ci"
+        }
+      ]
+    },
+    {
+      "name": "macos-debug-ci",
+      "steps": [
+        {
+          "type": "configure",
+          "name": "macos-debug-ci"
+        },
+        {
+          "type": "build",
+          "name": "macos-debug-ci"
+        }
+      ]
+    },
+    {
+      "name": "windows-release-ci",
+      "steps": [
+        {
+          "type": "configure",
+          "name": "windows-release-ci"
+        },
+        {
+          "type": "build",
+          "name": "windows-release-ci"
+        }
+      ]
+    },
+    {
+      "name": "windows-relwithdebinfo-ci",
+      "steps": [
+        {
+          "type": "configure",
+          "name": "windows-relwithdebinfo-ci"
+        },
+        {
+          "type": "build",
+          "name": "windows-relwithdebinfo-ci"
+        }
+      ]
     }
   ]
 }
