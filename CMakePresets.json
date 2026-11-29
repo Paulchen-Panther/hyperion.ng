@@ -271,7 +271,6 @@
     },
     {
       "name": "macos-release-ci",
-      "hidden": true,
       "inherits": [ "macos-release" ],
       "configurePreset": "macos-release-ci",
       "targets": "package"
@@ -290,7 +289,6 @@
     },
     {
       "name": "macos-debug-ci",
-      "hidden": true,
       "inherits": [ "macos-debug" ],
       "configurePreset": "macos-debug-ci",
       "targets": "package"
@@ -310,7 +308,6 @@
     },
     {
       "name": "windows-release-ci",
-      "hidden": true,
       "inherits": [ "windows-release" ],
       "configurePreset": "windows-release-ci",
       "targets": "package"
@@ -330,7 +327,6 @@
     },
     {
       "name": "windows-relwithdebinfo-ci",
-      "hidden": true,
       "inherits": [ "windows-relwithdebinfo" ],
       "configurePreset": "windows-relwithdebinfo-ci",
       "targets": "package"

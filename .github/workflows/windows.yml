@@ -97,6 +97,7 @@ jobs:
       - name: 🛠️ Install Inno Setup 7
         shell: pwsh
         env:
+          GH_TOKEN: ${{ github.token }}
           INNO_VERSION: '7.1.1'
         run: |
           $tag  = 'is-' + $env:INNO_VERSION.Replace('.', '_')
