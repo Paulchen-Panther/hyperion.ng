@@ -161,7 +161,6 @@
     },
     {
       "name": "macos-release-ci",
-      "hidden": true,
       "displayName": "GitHub Actions (release) (clang)",
       "inherits": [
         "macos-release",
@@ -181,7 +180,6 @@
     },
     {
       "name": "macos-debug-ci",
-      "hidden": true,
       "displayName": "GitHub Actions (debug) (clang)",
       "inherits": [
         "macos-debug",
@@ -201,7 +199,6 @@
     },
     {
       "name": "windows-release-ci",
-      "hidden": true,
       "displayName": "GitHub Actions (release) (msvc)",
       "inherits": [ "windows-release", "prebuilt-deps" ]
     },
@@ -218,7 +215,6 @@
     },
     {
       "name": "windows-relwithdebinfo-ci",
-      "hidden": true,
       "displayName": "GitHub Actions (RelWithDebInfo) (msvc)",
       "inherits": [ "windows-relwithdebinfo", "prebuilt-deps" ]
     },
