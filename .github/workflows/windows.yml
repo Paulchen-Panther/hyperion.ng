@@ -89,6 +89,13 @@ jobs:
         with:
           arch: ${{ matrix.os.architecture }}
 
+      - name: 🔧 Add WinGet to PATH
+        shell: pwsh
+        run: |
+          $p = "$env:LOCALAPPDATA\Microsoft\WindowsApps"
+          if (Test-Path "$p\winget.exe") { $p | Out-File -Append -Encoding utf8 $env:GITHUB_PATH }
+          else { Write-Host "winget.exe not found in $p" }
+
       - name: 🛠️ Setup Inno Setup 7
         uses: DuckDuckStudio/setup-innosetup7@1.0.0
 
