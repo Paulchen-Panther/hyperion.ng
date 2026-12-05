@@ -1,7 +1,10 @@
 #pragma once
 
-#include <QObject>
 #include <cstdint>
+
+#include <QObject>
+#include <QSize>
+#include <QJsonArray>
 
 #include <utils/ColorRgb.h>
 #include <utils/Image.h>
@@ -10,8 +13,11 @@
 #include <utils/ImageResampler.h>
 #include <utils/Logger.h>
 #include <utils/Components.h>
+#include <utils/JsonUtils.h>
 
 #include <events/EventEnum.h>
+
+#include <grabber/GrabberTrace.h>
 
 ///
 /// @brief The Grabber class is responsible to apply image resizes (with or without ImageResampler)
@@ -19,15 +25,12 @@
 class Grabber : public QObject
 {
 	Q_OBJECT
+public:
+	static const QJsonArray DEFAULT_SUPPORTED_FPS_LIST;
 
 public:
-	///
-	/// @brief Require the configured device name to match the detected device (used when embedded in the Hyperion daemon)
-	///
-	void setStrictDeviceNameMatching(bool strict) { _strictDeviceNameMatching = strict; }
-
-	Grabber(const QString& grabberName = "", int cropLeft=0, int cropRight=0, int cropTop=0, int cropBottom=0);
-
+	explicit Grabber(const QString &grabberName = "", int cropLeft = 0, int cropRight = 0, int cropTop = 0, int cropBottom = 0);
+	virtual ~Grabber();
 	///
 	/// Set the video mode (2D/3D)
 	/// @param[in] mode The new video mode
@@ -89,6 +92,8 @@ public:
 	///
 	virtual void setEnabled(bool enable);
 
+	bool isEnabled() const { return _isEnabled; }
+
 	///
 	/// @brief get current resulting height of image (after crop)
 	///
@@ -108,7 +113,7 @@ public:
 	///
 	/// @brief Get capture interval in ms
 	///
-	int getUpdateInterval() const { return 1000/_fps; }
+	int getUpdateInterval() const { return 1000 / _fps; }
 
 	///
 	/// @brief  Get pixelDecimation
@@ -118,15 +123,33 @@ public:
 	QString getGrabberName() const { return _grabberName; }
 
 	///
+	/// @brief Determine whether the grabber converts the captured image via the ImageResampler.
+	///        Such grabbers determine the size of the image themselves (it depends on the capture
+	///        resolution and the pixel decimation), i.e. the image should not be pre-sized to the
+	///        configured capture size.
+	///
+	bool isUsingImageResampler() const { return _useImageResampler; }
+
+	///
 	/// @brief Determine if the grabber is available.
 	///
 	/// @return true, on success (i.e. library is present), else false
 	///
-	virtual bool isAvailable() { return _isAvailable; }
+	virtual bool isAvailable(bool logError = false) { return _isAvailable; }
+
+	virtual int grabFrame(Image<ColorRgb> &, bool forceUpdate = false) { return 0; }
+	virtual bool setupScreen() { return true; }
+	virtual QSize getScreenSize() const { return QSize(); }
+	virtual QJsonArray getInputDeviceDetails() const { return QJsonArray(); }
+
+	QJsonArray getFpsSupported() const { return _fpsSupportedList; }
+	void setFpsSupported(const QJsonArray& fpsSupported) { _fpsSupportedList = fpsSupported; }
 
 public slots:
 
-	virtual void handleEvent(Event event) {}
+	virtual void handleEvent(Event event) { /* to be overridden by subclasses */ }
+
+	void resetInError() { _isDeviceInError = false; }
 
 protected slots:
 	///
@@ -134,16 +157,14 @@ protected slots:
 	///
 	/// @param[in] errorMsg The error message to be logged
 	///
-	virtual void setInError( const QString& errorMsg);
+	virtual void setInError(const QString &errorMsg);
 
 protected:
-
 	QString _grabberName;
 
-	bool _strictDeviceNameMatching{false};
 
 	/// logger instance
-	Logger * _log;
+	QSharedPointer<Logger> _log;
 
 	ImageResampler _imageResampler;
 
@@ -173,13 +194,21 @@ protected:
 	/// fps software decimation
 	int _fpsSoftwareDecimation;
 
+	// Supported fps values
+	QJsonArray _fpsSupportedList;
+
 	/// device input
 	int _input;
 
 	/// number of pixels to crop after capturing
-	int _cropLeft, _cropRight, _cropTop, _cropBottom;
+	int _cropLeft;
+	int _cropRight;
+	int _cropTop;
+	int _cropBottom;
 
 	// Device states
+
+	bool _isCropping;
 
 	/// Is the device available?
 	bool _isAvailable;
@@ -189,7 +218,4 @@ protected:
 
 	/// Is the device in error state and stopped?
 	bool _isDeviceInError;
-
-
-
 };

@@ -40,4 +40,3 @@ if(ENABLE_FLATBUF_SERVER)
 		target_link_libraries(flatbufserver mdns)
 	endif()
 endif()
-

@@ -6,12 +6,10 @@ EncoderThread::EncoderThread()
 	: _localData(nullptr)
 	, _scalingFactorsCount(0)
 	, _doTransform(false)
-	,_imageResampler()
-	#ifdef HAVE_TURBO_JPEG
+	, _imageResampler()
 	, _tjInstance(nullptr)
 	, _scalingFactors(nullptr)
 	, _xform(nullptr)
-	#endif
 {
 #ifdef HAVE_TURBO_JPEG
 	_scalingFactors = tjGetScalingFactors(&_scalingFactorsCount);
@@ -92,7 +90,7 @@ void EncoderThread::setup(
 		tjFree(_localData);
 		_localData = nullptr;
 	}
-	_localData = static_cast<uint8_t*>(tjAlloc(size + 1));
+	_localData = tjAlloc(size + 1);
 #else
 	if (_localData != nullptr)
 	{
@@ -131,7 +129,7 @@ void EncoderThread::process()
 #if defined(ENABLE_V4L2)
 				_pixelFormat,
 #else
-				PixelFormat::BGR24,
+				PixelFormat::BGR24,  // MF-Grabber always sends RGB24, but memory layout is RGBTRIPLE (b,g,r) -> process as BGR24
 #endif
 				image
 			);

@@ -1,27 +1,35 @@
-set(VCPKG_TOOLCHAIN "@VCPKG_TOOLCHAIN@")
 set(ENABLE_MF @ENABLE_MF@)
 set(ENABLE_DX @ENABLE_DX@)
 set(OPENSSL_FOUND @OPENSSL_FOUND@)
 set(TurboJPEG_INCLUDE_DIR "@TurboJPEG_INCLUDE_DIR@")
 set(PYTHON_VERSION "@PYTHON_VERSION@")
-set(PYTHON_EMBEDDABLE_ZIP "@PYTHON_EMBEDDABLE_ZIP@")
+set(CMAKE_SOURCE_DIR "@CMAKE_SOURCE_DIR@")
 set(CMAKE_CURRENT_BINARY_DIR "@CMAKE_CURRENT_BINARY_DIR@")
 
-if(NOT VCPKG_TOOLCHAIN)
-	# Set windeployqt args
-	set(ARGS --dry-run --no-opengl-sw --list mapping)
-	if(@QT_VERSION_MAJOR@ EQUAL 5)
-		set(EXTRA_ARGS --no-angle)
-	endif()
+# Set windeployqt args
+set(QT5_ARGS)
+if(@QT_VERSION_MAJOR@ EQUAL 5)
+	set(QT5_ARGS --no-angle)
+endif()
 
+find_file(QT_PATHS "qtpaths.bat" PATHS @CMAKE_PREFIX_PATH@ PATH_SUFFIXES bin)
+if(QT_PATHS)
+	set(QT_PATHS --qtpaths=${QT_PATHS})
+else()
+	set(QT_PATHS "")
+endif()
+
+if(EXISTS @CMAKE_BINARY_DIR@/bin/@PROJECT_NAME@@CMAKE_EXECUTABLE_SUFFIX@)
 	# Collect the runtime libraries
-	get_filename_component(QT_BIN_DIR "${QMAKE_EXECUTABLE}" DIRECTORY)
 	execute_process(
-		COMMAND "${CMAKE_COMMAND}" -E env "PATH=${QT_BIN_DIR}" "@WINDEPLOYQT_EXECUTABLE@"
-		${ARGS}
-		${EXTRA_ARGS}
+		COMMAND "${CMAKE_COMMAND}" -E env "PATH=@QT_BIN_DIR@" "@WINDEPLOYQT_EXECUTABLE@"
+		${QT_PATHS}
+		--dry-run
+		--no-opengl-sw
+		${QT5_ARGS}
+		--list mapping
 		"@CMAKE_BINARY_DIR@/bin/@PROJECT_NAME@@CMAKE_EXECUTABLE_SUFFIX@"
-		WORKING_DIRECTORY "${QT_BIN_DIR}/.."
+		WORKING_DIRECTORY "@QT_BIN_DIR@/.."
 		OUTPUT_VARIABLE DEPS
 		OUTPUT_STRIP_TRAILING_WHITESPACE
 	)
@@ -52,29 +60,69 @@ if(NOT VCPKG_TOOLCHAIN)
 		list(REMOVE_AT DEPENDENCIES 0 1)
 	endwhile()
 
-	# Create a qt.conf file in 'bin' to override hard-coded search paths in Qt plugins
-	file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/qt.conf" "[Paths]\nPlugins=../lib/\n")
-	file(INSTALL FILES "${CMAKE_CURRENT_BINARY_DIR}/qt.conf" DESTINATION "${CMAKE_INSTALL_PREFIX}/bin")
+	# Copy libssl/libcrypto to 'hyperion'
+	if(OPENSSL_FOUND)
+		string(REGEX MATCHALL "[0-9]+" openssl_versions "@OPENSSL_VERSION@")
+		list(GET openssl_versions 0 openssl_version_major)
+		list(GET openssl_versions 1 openssl_version_minor)
 
-	# Copy libjpeg-turbo to 'hyperion'
-	if(ENABLE_MF AND NOT TurboJPEG_INCLUDE_DIR STREQUAL "")
-		get_filename_component(TURBOJPEG_DIR "${TurboJPEG_INCLUDE_DIR}" DIRECTORY)
-		foreach(comp "turbojpeg" "jpeg62")
-			find_file(${comp}
+		set(open_ssl_version_suffix)
+		if(openssl_version_major VERSION_EQUAL 1 AND openssl_version_minor VERSION_EQUAL 1)
+			set(open_ssl_version_suffix "-1_1")
+		else()
+			set(open_ssl_version_suffix "-3")
+		endif()
+
+		if("@CMAKE_SYSTEM_PROCESSOR@" MATCHES "aarch64|ARM64|arm64")
+			string(APPEND open_ssl_version_suffix "-arm64")
+		elseif(@CMAKE_SIZEOF_VOID_P@ EQUAL 8)
+			string(APPEND open_ssl_version_suffix "-x64")
+		endif()
+
+		foreach(comp "ssl" "crypto")
+			find_file(lib${comp}
 				NAMES
-					"${comp}.dll"
+					"lib${comp}${open_ssl_version_suffix}.dll"
 				PATHS
-					${TURBOJPEG_DIR}
+					"@_OPENSSL_ROOT_PATHS@"
+				HINTS
+					"@OPENSSL_ROOT_DIR@"
+					$ENV{OPENSSL_ROOT_DIR}
 				PATH_SUFFIXES
 					bin
 			)
 
-			file(INSTALL FILES ${${comp}} DESTINATION "${CMAKE_INSTALL_PREFIX}/bin")
+			if(lib${comp})
+				file(INSTALL
+					FILES
+						${lib${comp}}
+					DESTINATION
+						"${CMAKE_INSTALL_PREFIX}/bin"
+				)
+			endif()
 		endforeach()
 	endif()
 
+	# Create a qt.conf file in 'bin' to override hard-coded search paths in Qt plugins
+	file(WRITE "${CMAKE_INSTALL_PREFIX}/bin/qt.conf" "[Paths]\nPlugins=../lib/\n")
+
+	# Copy turbojpeg to 'hyperion'
+	if(ENABLE_MF AND NOT TurboJPEG_INCLUDE_DIR STREQUAL "")
+		get_filename_component(TURBOJPEG_DIR "${TurboJPEG_INCLUDE_DIR}" DIRECTORY)
+		find_file(TURBOJPEG_SHARED NAMES "turbojpeg.dll" PATHS ${TURBOJPEG_DIR} PATH_SUFFIXES bin)
+		if(TURBOJPEG_SHARED)
+			file(INSTALL
+				FILES
+					${TURBOJPEG_SHARED}
+				DESTINATION
+					"${CMAKE_INSTALL_PREFIX}/bin"
+			)
+		endif()
+	endif()
+
 	if(NOT PYTHON_VERSION STREQUAL "")
-		set(PYTHON_EMBED_URL "https://www.python.org/ftp/python/${PYTHON_VERSION}/python-${PYTHON_VERSION}-embed-amd64.zip")
+		string(TOLOWER "@CMAKE_SYSTEM_PROCESSOR@" PYTHON_ARCH)
+		set(PYTHON_EMBED_URL "https://www.python.org/ftp/python/${PYTHON_VERSION}/python-${PYTHON_VERSION}-embed-${PYTHON_ARCH}.zip")
 		get_filename_component(PYTHON_EMBED_ARCHIVE ${PYTHON_EMBED_URL} NAME)
 
 		# Download embed python package (release build only)
@@ -122,37 +170,44 @@ if(NOT VCPKG_TOOLCHAIN)
 			)
 		endif()
 	endif()
-endif()
 
-if(ENABLE_DX)
-	set(DIRECTX_REDIST_URL "https://download.microsoft.com/download/8/4/A/84A35BF1-DAFE-4AE8-82AF-AD2AE20B6B14/directx_Jun2010_redist.exe")
-	get_filename_component(DIRECTX_REDIST_FILE ${DIRECTX_REDIST_URL} NAME)
+	if(ENABLE_DX)
+		set(DIRECTX_REDIST_URL "https://download.microsoft.com/download/8/4/A/84A35BF1-DAFE-4AE8-82AF-AD2AE20B6B14/directx_Jun2010_redist.exe")
+		get_filename_component(DIRECTX_REDIST_FILE ${DIRECTX_REDIST_URL} NAME)
 
-	# Download DirectX End-User Runtimes (June 2010)
-	if(NOT EXISTS "${CMAKE_CURRENT_BINARY_DIR}/dx_redist.exe")
-		message(STATUS "Downloading ${DIRECTX_REDIST_FILE}...")
-		file(DOWNLOAD
-			${DIRECTX_REDIST_URL}
-			${CMAKE_CURRENT_BINARY_DIR}/dx_redist.exe
-			SHOW_PROGRESS
-			STATUS result
-		)
+		# Download DirectX End-User Runtimes (June 2010)
+		if(NOT EXISTS "${CMAKE_CURRENT_BINARY_DIR}/dx_redist.exe")
+			message(STATUS "Downloading ${DIRECTX_REDIST_FILE}...")
+			file(DOWNLOAD
+				${DIRECTX_REDIST_URL}
+				${CMAKE_CURRENT_BINARY_DIR}/dx_redist.exe
+				SHOW_PROGRESS
+				STATUS result
+			)
 
-		# Check if the download is successful
-		list(GET result 0 result_code)
-		if(NOT result_code EQUAL 0)
-			list(GET result 1 reason)
-			message(FATAL_ERROR "Could not download file ${DIRECTX_REDIST_FILE}: ${reason}")
+			# Check if the download is successful
+			list(GET result 0 result_code)
+			if(NOT result_code EQUAL 0)
+				list(GET result 1 reason)
+				message(FATAL_ERROR "Could not download file ${DIRECTX_REDIST_FILE}: ${reason}")
+			endif()
+		endif()
+
+		# Copy DirectX End-User Runtimes to 'hyperion'
+		if(NOT EXISTS "${CMAKE_INSTALL_PREFIX}/bin/dx_redist.exe")
+			file(INSTALL
+				FILES
+					"${CMAKE_CURRENT_BINARY_DIR}/dx_redist.exe"
+				DESTINATION
+					"${CMAKE_INSTALL_PREFIX}/bin"
+			)
 		endif()
 	endif()
 
-	# Copy DirectX End-User Runtimes to 'hyperion'
-	if(NOT EXISTS "${CMAKE_INSTALL_PREFIX}/bin/dx_redist.exe")
-		file(INSTALL
-			FILES
-				"${CMAKE_CURRENT_BINARY_DIR}/dx_redist.exe"
-			DESTINATION
-				"${CMAKE_INSTALL_PREFIX}/bin"
-		)
-	endif()
+	file(INSTALL
+		FILES
+			"${CMAKE_SOURCE_DIR}/effects/readme.txt"
+		DESTINATION
+			"${CMAKE_INSTALL_PREFIX}/effects"
+	)
 endif()

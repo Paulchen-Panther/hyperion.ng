@@ -27,18 +27,29 @@ const char DEFAULT_SEED_CUSTOM[] = "dtls_client";
 const int DEFAULT_HANDSHAKE_ATTEMPTS = 5;
 const int DEFAULT_HANDSHAKE_TIMEOUT_MIN = 300;
 const int DEFAULT_HANDSHAKE_TIMEOUT_MAX = 1000;
-}
 
+} // end of constants namespace
+
+Q_LOGGING_CATEGORY(leddevice_dtls, "hyperion.leddevice.dtls")
+
+void ProviderUdpSSL::mbedtlsDebugCallback(void * /*ctx*/, int level, const char * /*file*/, int /*line*/, const char *str)
+{
+	qCDebug(leddevice_dtls) << "mbedTLS [" << level << "]: " << QString(str).trimmed();
+}
 
 ProviderUdpSSL::ProviderUdpSSL(const QJsonObject &deviceConfig)
 	: LedDevice(deviceConfig)
 	, _port(-1)
 	, client_fd()
+#if !defined(USE_MBEDTLS4)
 	, entropy()
+#endif
 	, ssl()
 	, conf()
 	, cacert()
+#if !defined(USE_MBEDTLS4)
 	, ctr_drbg()
+#endif
 	, timer()
 	, _transport_type(DEFAULT_TRANSPORT_TYPE)
 	, _custom(DEFAULT_SEED_CUSTOM)
@@ -57,8 +68,16 @@ ProviderUdpSSL::ProviderUdpSSL(const QJsonObject &deviceConfig)
 
 	try
 	{
+#if defined(USE_MBEDTLS4)
+		psa_status_t status = psa_crypto_init();
+		if (status != PSA_SUCCESS)
+		{
+			error = true;
+		}
+#else
 		mbedtls_ctr_drbg_init(&ctr_drbg);
 		error = !seedingRNG();
+#endif
 	}
 	catch (...)
 	{
@@ -67,7 +86,11 @@ ProviderUdpSSL::ProviderUdpSSL(const QJsonObject &deviceConfig)
 
 	if (error)
 	{
+#if defined(USE_MBEDTLS4)
+		Error(_log, "Failed to initialize PSA crypto subsystem");
+#else
 		Error(_log, "Failed to initialize mbedtls seed");
+#endif
 	}
 }
 
@@ -75,41 +98,40 @@ ProviderUdpSSL::~ProviderUdpSSL()
 {
 	stopConnection();
 
+#if !defined(USE_MBEDTLS4)
 	mbedtls_ctr_drbg_free(&ctr_drbg);
 	mbedtls_entropy_free(&entropy);
+#endif
 }
 
 bool ProviderUdpSSL::init(const QJsonObject &deviceConfig)
 {
-	bool isInitOK = false;
-
 	// Initialise sub-class
-	if ( LedDevice::init(deviceConfig) )
+	if (!LedDevice::init(deviceConfig))
 	{
-		//PSK Pre Shared Key
-		_psk           = deviceConfig["psk"].toString();
-		_psk_identity  = deviceConfig["psk_identity"].toString();
-		_ssl_port      = deviceConfig["sslport"].toInt(DEFAULT_SSLPORT);
-		_server_name   = deviceConfig["servername"].toString();
-
-		if( deviceConfig.contains("transport_type") ) { _transport_type        = deviceConfig["transport_type"].toString(DEFAULT_TRANSPORT_TYPE); }
-		if( deviceConfig.contains("seed_custom") )    { _custom                = deviceConfig["seed_custom"].toString(DEFAULT_SEED_CUSTOM); }
-		if( deviceConfig.contains("hs_attempts") )    { _handshake_attempts    = deviceConfig["hs_attempts"].toInt(DEFAULT_HANDSHAKE_ATTEMPTS); }
-		if (deviceConfig.contains("hs_timeout_min"))  { _handshake_timeout_min = static_cast<uint32_t>(deviceConfig["hs_timeout_min"].toInt(DEFAULT_HANDSHAKE_TIMEOUT_MIN)); }
-		if (deviceConfig.contains("hs_timeout_max"))  { _handshake_timeout_max = static_cast<uint32_t>(deviceConfig["hs_timeout_max"].toInt(DEFAULT_HANDSHAKE_TIMEOUT_MAX)); }
-
-		if (!NetUtils::isValidPort(_log,_ssl_port,_server_name))
-		{
-			QString errortext = QString ("Invalid SSL port [%1]!").arg(_ssl_port);
-			this->setInError( errortext );
-			isInitOK = false;
-		}
-		else
-		{
-			isInitOK = true;
-		}
+		return false;
 	}
-	return isInitOK;
+
+	//PSK Pre Shared Key
+	_psk           = deviceConfig["psk"].toString();
+	_psk_identity  = deviceConfig["psk_identity"].toString();
+	_ssl_port      = deviceConfig["sslport"].toInt(DEFAULT_SSLPORT);
+	_server_name   = deviceConfig["servername"].toString();
+
+	if( deviceConfig.contains("transport_type") ) { _transport_type        = deviceConfig["transport_type"].toString(DEFAULT_TRANSPORT_TYPE); }
+	if( deviceConfig.contains("seed_custom") )    { _custom                = deviceConfig["seed_custom"].toString(DEFAULT_SEED_CUSTOM); }
+	if( deviceConfig.contains("hs_attempts") )    { _handshake_attempts    = deviceConfig["hs_attempts"].toInt(DEFAULT_HANDSHAKE_ATTEMPTS); }
+	if (deviceConfig.contains("hs_timeout_min"))  { _handshake_timeout_min = static_cast<uint32_t>(deviceConfig["hs_timeout_min"].toInt(DEFAULT_HANDSHAKE_TIMEOUT_MIN)); }
+	if (deviceConfig.contains("hs_timeout_max"))  { _handshake_timeout_max = static_cast<uint32_t>(deviceConfig["hs_timeout_max"].toInt(DEFAULT_HANDSHAKE_TIMEOUT_MAX)); }
+
+	if (!NetUtils::isValidPort(_log,_ssl_port,_server_name))
+	{
+		QString errortext = QString ("Invalid SSL port [%1]!").arg(_ssl_port);
+		this->setInError( errortext );
+		return false;
+	}
+
+	return true;
 }
 
 int ProviderUdpSSL::open()
@@ -117,7 +139,7 @@ int ProviderUdpSSL::open()
 	int retval = -1;
 	_isDeviceReady = false;
 
-	Info(_log, "Open UDP SSL streaming to %s port: %d", QSTRING_CSTR(_address.toString()), _ssl_port);
+	Info(_log, "Open UDP SSL streaming to %s port: %d", QSTRING_CSTR(_hostName), _ssl_port);
 
 	if ( !initNetwork() )
 	{
@@ -126,7 +148,7 @@ int ProviderUdpSSL::open()
 	else
 	{
 		// Everything is OK -> enable device
-		Info(_log, "Stream UDP SSL data to %s port: %d", QSTRING_CSTR(_address.toString()), _ssl_port);
+		Info(_log, "Stream UDP SSL data to %s port: %d", QSTRING_CSTR(_hostName), _ssl_port);
 		_isDeviceReady = true;
 		retval = 0;
 	}
@@ -187,6 +209,7 @@ bool ProviderUdpSSL::initConnection()
 	return false;
 }
 
+#if !defined(USE_MBEDTLS4)
 bool ProviderUdpSSL::seedingRNG()
 {
 	mbedtls_entropy_init(&entropy);
@@ -205,6 +228,7 @@ bool ProviderUdpSSL::seedingRNG()
 	}
 	return true;
 }
+#endif
 
 bool ProviderUdpSSL::setupStructure()
 {
@@ -220,13 +244,22 @@ bool ProviderUdpSSL::setupStructure()
 
 	const int * ciphersuites = getCiphersuites();
 
-	mbedtls_ssl_conf_authmode(&conf, MBEDTLS_SSL_VERIFY_REQUIRED);
+	mbedtls_ssl_conf_authmode(&conf, MBEDTLS_SSL_VERIFY_NONE);
 	mbedtls_ssl_conf_ca_chain(&conf, &cacert, nullptr);
 
 	mbedtls_ssl_conf_handshake_timeout(&conf, _handshake_timeout_min, _handshake_timeout_max);
 
 	mbedtls_ssl_conf_ciphersuites(&conf, ciphersuites);
+#if !defined(USE_MBEDTLS4)
 	mbedtls_ssl_conf_rng(&conf, mbedtls_ctr_drbg_random, &ctr_drbg);
+#endif
+
+	if (leddevice_dtls().isDebugEnabled())
+	{
+		mbedtls_ssl_conf_dbg(&conf, mbedtlsDebugCallback, _log.get());
+		mbedtls_debug_set_threshold(2);
+		qCDebug(leddevice_dtls) << "DTLS mbedTLS debug tracing enabled (level 2: errors + state changes)";
+	}
 
 	if ((ret = mbedtls_ssl_setup(&ssl, &conf)) != 0)
 	{
@@ -241,7 +274,7 @@ bool ProviderUdpSSL::startConnection()
 {
 	mbedtls_ssl_session_reset(&ssl);
 
-	int ret = mbedtls_net_connect(&client_fd, _address.toString().toUtf8(), std::to_string(_ssl_port).c_str(), MBEDTLS_NET_PROTO_UDP);
+	int ret = mbedtls_net_connect(&client_fd, _hostName.toUtf8(), std::to_string(_ssl_port).c_str(), MBEDTLS_NET_PROTO_UDP);
 
 	if (ret != 0)
 	{
@@ -299,12 +332,6 @@ bool ProviderUdpSSL::startSSLHandshake()
 		return false;
 	}
 
-	if (mbedtls_ssl_get_verify_result(&ssl) != 0)
-	{
-		Error(_log, "SSL certificate verification failed!");
-		return false;
-	}
-
 	return true;
 }
 
@@ -322,7 +349,7 @@ void ProviderUdpSSL::freeSSLConnection()
 {
 	try
 	{
-		Debug(_log, "Release mbedtls");
+		qCDebug(leddevice_dtls) << "Release mbedtls";
 		mbedtls_ssl_session_reset(&ssl);
 		mbedtls_net_free(&client_fd);
 		mbedtls_ssl_free(&ssl);
@@ -351,11 +378,6 @@ void ProviderUdpSSL::writeBytes(unsigned int size, const uint8_t* data, bool flu
 		return;
 	}
 
-	if (!_streamReady || _streamPaused)
-	{
-		return;
-	}
-
 	_streamPaused = flush;
 
 	int ret = 0;
@@ -379,7 +401,7 @@ void ProviderUdpSSL::writeBytes(unsigned int size, const uint8_t* data, bool flu
 	}
 }
 
-QString ProviderUdpSSL::errorMsg(int ret)
+QString ProviderUdpSSL::errorMsg(int ret) const
 {
 	char error_buf[1024];
 	mbedtls_strerror(ret, error_buf, 1024);

@@ -1,10 +1,9 @@
 # - Try to find libusb-1.0
 # Once done this will define
 #
-#  LIBUSB_1_FOUND - system has libusb
-#  LIBUSB_1_INCLUDE_DIRS - the libusb include directory
-#  LIBUSB_1_LIBRARIES - Link these to use libusb
-#  LIBUSB_1_DEFINITIONS - Compiler switches required for using libusb
+#  LibUSB_FOUND - system has libusb
+#  LibUSB_INCLUDE_DIR - the libusb include directory
+#  LibUSB_LIBRARY - Link these to use libusb
 #
 #  Adapted from cmake-modules Google Code project
 #
@@ -64,10 +63,10 @@ find_path(LibUSB_INCLUDE_DIR
 		/opt/local
 		/opt/homebrew
 		/sw
-		${PC_LIBUSB_INCLUDE_DIRS}
 		${CMAKE_BINARY_DIR}
 	HINTS
 		${LIBUSB_ROOT_DIR}
+		${PC_LIBUSB_INCLUDE_DIRS}
 	PATH_SUFFIXES
 		include
 		libusb-1.0
@@ -85,10 +84,10 @@ find_library(LibUSB_LIBRARY
 		/opt/local
 		/opt/homebrew
 		/sw
-		${PC_LIBUSB_LIBRARY_DIRS}
 		${CMAKE_BINARY_DIR}
 	HINTS
 		${LIBUSB_ROOT_DIR}
+		${PC_LIBUSB_LIBRARY_DIRS}
 	PATH_SUFFIXES
 		lib
 		VS2022/MS64/dll
@@ -111,22 +110,16 @@ if(LibUSB_FOUND)
 			IMPORTED_LOCATION "${LibUSB_LIBRARY}"
 			INTERFACE_INCLUDE_DIRECTORIES "${LibUSB_INCLUDE_DIR}"
 		)
-
-		if(UNIX AND NOT APPLE)
-			get_target_property(TARGET_TYPE usb-1.0 TYPE)
-			get_target_property(TARGET_LOCATION usb-1.0 LOCATION)
-			get_filename_component(TARGET_EXTENSION ${TARGET_LOCATION} EXT)
-
-			if((${TARGET_TYPE} STREQUAL "STATIC_LIBRARY") OR (${TARGET_EXTENSION} STREQUAL ${CMAKE_STATIC_LIBRARY_SUFFIX}))
-				find_package(Libudev REQUIRED)
-				set_target_properties(usb-1.0 PROPERTIES
-					INTERFACE_LINK_LIBRARIES Libudev
-				)
-			endif()
-		endif()
 	endif()
 
-	if(NOT LibUSB_VERSION AND NOT CMAKE_CROSSCOMPILING)
+	if(CMAKE_SYSTEM_NAME MATCHES "Linux")
+		find_package(Libudev REQUIRED)
+		set_target_properties(usb-1.0 PROPERTIES
+			INTERFACE_LINK_LIBRARIES Libudev
+		)
+	endif()
+
+	if(NOT LibUSB_VERSION)
 		# C code from: https://github.com/Nuand/bladeRF/blob/master/host/cmake/helpers/libusb_version.c
 		file(WRITE ${CMAKE_BINARY_DIR}/tmp/src.c
 			"#include <stdlib.h>

@@ -4,7 +4,7 @@ add_library(forwarder
 )
 
 target_link_libraries(forwarder
-	hyperion-interface
+	hyperion
 	hyperion-utils
 )
 

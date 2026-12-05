@@ -1,3 +1,11 @@
+#include <QCryptographicHash>
+#include <QTcpSocket>
+#include <QStringBuilder>
+#include <QStringList>
+#include <QDateTime>
+#include <QHostAddress>
+#include <QLoggingCategory>
+
 #include <utils/QStringUtils.h>
 
 #include "QtHttpClientWrapper.h"
@@ -5,15 +13,12 @@
 #include "QtHttpReply.h"
 #include "QtHttpServer.h"
 #include "QtHttpHeader.h"
-#include "WebSocketClient.h"
+#include "WebSocketJsonHandler.h"
 #include "WebJsonRpc.h"
+#include <utils/MemoryTracker.h>
 
-#include <QCryptographicHash>
-#include <QTcpSocket>
-#include <QStringBuilder>
-#include <QStringList>
-#include <QDateTime>
-#include <QHostAddress>
+
+Q_LOGGING_CATEGORY(comm_http_client_track, "hyperion.comm.http.client.track");
 
 const QByteArray & QtHttpClientWrapper::CRLF = QByteArrayLiteral ("\r\n");
 
@@ -27,8 +32,11 @@ QtHttpClientWrapper::QtHttpClientWrapper (QTcpSocket * sock, const bool& localCo
 	, m_localConnection(localConnection)
 	, m_websocketClient(nullptr)
 	, m_webJsonRpc     (nullptr)
+	, m_websocketServer (nullptr)
 {
-	connect (m_sockClient, &QTcpSocket::readyRead, this, &QtHttpClientWrapper::onClientDataReceived);
+	TRACK_SCOPE();
+	connect(m_sockClient, &QTcpSocket::readyRead, this, &QtHttpClientWrapper::onClientDataReceived);
+	connect(m_sockClient, &QTcpSocket::disconnected, this, &QtHttpClientWrapper::disconnected);
 }
 
 QString QtHttpClientWrapper::getGuid (void)
@@ -46,10 +54,31 @@ QString QtHttpClientWrapper::getGuid (void)
 	return m_guid;
 }
 
+void QtHttpClientWrapper::injectCorsHeaders(QtHttpReply* reply) const
+{
+	if (reply == nullptr)
+		return;
+
+	// Add CORS headers if not already set
+	if (reply->getHeader(QtHttpHeader::AccessControlAllowOrigin).isEmpty())
+		reply->addHeader(QtHttpHeader::AccessControlAllowOrigin, "*");
+
+	if (reply->getHeader(QtHttpHeader::AccessControlAllowMethods).isEmpty())
+		reply->addHeader(QtHttpHeader::AccessControlAllowMethods, "POST, GET, OPTIONS");
+
+	if (reply->getHeader(QtHttpHeader::AccessControlAllowHeaders).isEmpty())
+		reply->addHeader(QtHttpHeader::AccessControlAllowHeaders, "Authorization, Content-Type");
+}
+
 void QtHttpClientWrapper::onClientDataReceived (void)
 {
-	if (m_sockClient != Q_NULLPTR)
+	if (m_sockClient != Q_NULLPTR && m_sockClient->isOpen())
 	{
+		if (!m_sockClient->isTransactionStarted())
+		{
+			m_sockClient->startTransaction();
+		}
+
 		while (m_sockClient->bytesAvailable () != 0)
 		{
 			QByteArray line = m_sockClient->readLine ();
@@ -98,7 +127,7 @@ void QtHttpClientWrapper::onClientDataReceived (void)
 					QByteArray raw = m_fragment.trimmed ();
 					if (!raw.isEmpty ()) // parse headers
 					{
-						int pos = raw.indexOf (COLON);
+						auto pos = raw.indexOf (COLON);
 						if (pos > 0)
 						{
 							QByteArray header = raw.left (pos).trimmed();
@@ -162,22 +191,48 @@ void QtHttpClientWrapper::onClientDataReceived (void)
 			{
 			case RequestParsed: // a valid request has ben fully parsed
 			{
-				// Catch websocket header "Upgrade"
-				if(m_currentRequest->getHeader(QtHttpHeader::Upgrade).toLower() == "websocket")
+				// Handle CORS Preflight (OPTIONS)
+				if (m_currentRequest->getCommand() == "OPTIONS")
+				{
+					QtHttpReply reply(m_serverHandle);
+					reply.setStatusCode(QtHttpReply::StatusCode::NoContent); // 204 No Content
+
+					injectCorsHeaders(&reply);
+					reply.addHeader(QtHttpHeader::AccessControlMaxAge, "86400"); // Cache for 1 day
+
+					connect(&reply, &QtHttpReply::requestSendHeaders, this, &QtHttpClientWrapper::onReplySendHeadersRequested, Qt::UniqueConnection);
+					connect(&reply, &QtHttpReply::requestSendData, this, &QtHttpClientWrapper::onReplySendDataRequested, Qt::UniqueConnection);
+
+					m_parsingStatus = sendReplyToClient(&reply);
+
+					return; // Important: return early, do NOT continue to normal POST/jsonrpc handling
+				}
+
+				const auto& upgradeValue = m_currentRequest->getHeader(QtHttpHeader::Upgrade).toLower();
+				if (upgradeValue == "websocket")
 				{
 					if(m_websocketClient == Q_NULLPTR)
 					{
+						qCDebug(comm_http_client_track) << "Upgrading connection to WebSocket.";
 						// disconnect this slot from socket for further requests
 						disconnect(m_sockClient, &QTcpSocket::readyRead, this, &QtHttpClientWrapper::onClientDataReceived);
-						// disabling packet bunching
-						m_sockClient->setSocketOption(QAbstractSocket::LowDelayOption, 1);
-						m_sockClient->setSocketOption(QAbstractSocket::KeepAliveOption, 1);
-						m_websocketClient = new WebSocketClient(m_currentRequest, m_sockClient, m_localConnection, this);
+						m_sockClient->rollbackTransaction();
+
+						QString servername = QCoreApplication::applicationName() + QLatin1Char('/') + HYPERION_VERSION;
+						QWebSocketServer::SslMode secureMode = m_serverHandle->isSecure() ? QWebSocketServer::SecureMode : QWebSocketServer::NonSecureMode;
+						m_websocketServer = MAKE_TRACKED_SHARED(QWebSocketServer, servername, secureMode);
+						connect(m_websocketServer.get(), &QWebSocketServer::newConnection,
+							this, &QtHttpClientWrapper::onNewWebSocketConnection);
+
+						m_websocketServer->handleConnection(m_sockClient);
+						emit m_sockClient->readyRead();
+						return;
 					}
 
 					break;
 				}
 
+				m_sockClient->commitTransaction();
 				// add  post data to request and catch /jsonrpc subroute url
 				if ( m_currentRequest->getCommand() == "POST")
 				{
@@ -185,9 +240,9 @@ void QtHttpClientWrapper::onClientDataReceived (void)
 					QByteArray data = m_currentRequest->getRawData();
 					QList<QByteArray> parts = data.split('&');
 
-					for (int i = 0; i < parts.size(); ++i)
+					for (const auto &part : parts)
 					{
-						QList<QByteArray> keyValue = parts.at(i).split('=');
+						QList<QByteArray> keyValue = part.split('=');
 						QByteArray value;
 
 						if (keyValue.size()>1)
@@ -206,9 +261,9 @@ void QtHttpClientWrapper::onClientDataReceived (void)
 					QStringList uri_parts = QStringUtils::split(path,'/', QStringUtils::SplitBehavior::SkipEmptyParts);
 					if ( ! uri_parts.empty() && uri_parts.at(0) == "json-rpc" )
 					{
-						if(m_webJsonRpc == Q_NULLPTR)
+						if(m_webJsonRpc.isNull())
 						{
-							m_webJsonRpc = new WebJsonRpc(m_currentRequest, m_serverHandle, m_localConnection, this);
+							m_webJsonRpc = MAKE_TRACKED_SHARED(WebJsonRpc, this, m_currentRequest, m_serverHandle, m_localConnection);
 						}
 
 						m_webJsonRpc->handleMessage(m_currentRequest);
@@ -217,8 +272,9 @@ void QtHttpClientWrapper::onClientDataReceived (void)
 				}
 
 				QtHttpReply reply (m_serverHandle);
-				connect (&reply, &QtHttpReply::requestSendHeaders, this, &QtHttpClientWrapper::onReplySendHeadersRequested);
-				connect (&reply, &QtHttpReply::requestSendData, this, &QtHttpClientWrapper::onReplySendDataRequested);
+				connect(&reply, &QtHttpReply::requestSendHeaders, this, &QtHttpClientWrapper::onReplySendHeadersRequested, Qt::UniqueConnection);
+				connect(&reply, &QtHttpReply::requestSendData, this, &QtHttpClientWrapper::onReplySendDataRequested, Qt::UniqueConnection);
+
 				emit m_serverHandle->requestNeedsReply (m_currentRequest, &reply); // allow app to handle request
 				m_parsingStatus = sendReplyToClient (&reply);
 
@@ -227,8 +283,10 @@ void QtHttpClientWrapper::onClientDataReceived (void)
 			case ParsingError: // there was an error durin one of parsing steps
 			{
 				m_sockClient->readAll (); // clear remaining buffer to ignore content
+				m_sockClient->commitTransaction();
+
 				QtHttpReply reply (m_serverHandle);
-				reply.setStatusCode (QtHttpReply::BadRequest);
+				reply.setStatusCode (QtHttpReply::StatusCode::BadRequest);
 				reply.appendRawData (QByteArrayLiteral ("<h1>Bad Request (HTTP parsing error) !</h1>"));
 				reply.appendRawData (CRLF);
 				m_parsingStatus = sendReplyToClient (&reply);
@@ -250,11 +308,13 @@ void QtHttpClientWrapper::onReplySendHeadersRequested (void)
 
 	if (reply != Q_NULLPTR)
 	{
+		injectCorsHeaders(reply);
+
 		QByteArray data;
 		// HTTP Version + Status Code + Status Msg
 		data.append (QtHttpServer::HTTP_VERSION.toUtf8());
 		data.append (SPACE);
-		data.append (QByteArray::number (reply->getStatusCode ()));
+		data.append (QByteArray::number (static_cast<int>(reply->getStatusCode ())));
 		data.append (SPACE);
 		data.append (QtHttpReply::getStatusTextForCode (reply->getStatusCode ()));
 		data.append (CRLF);
@@ -270,7 +330,6 @@ void QtHttpClientWrapper::onReplySendHeadersRequested (void)
 		}
 
 		const QList<QByteArray> & headersList = reply->getHeadersList ();
-
 		foreach (const QByteArray & header, headersList)
 		{
 			data.append (header);
@@ -338,6 +397,7 @@ QtHttpClientWrapper::ParsingStatus QtHttpClientWrapper::sendReplyToClient (QtHtt
 
 			if (m_currentRequest->getHeader(QtHttpHeader::Connection).toLower() == CLOSE)
 			{
+				qCDebug(comm_http_client_track) << "Closing connection as per 'Connection: close' header from client request.";
 				// must close connection after this request
 				m_sockClient->close ();
 			}
@@ -352,6 +412,7 @@ QtHttpClientWrapper::ParsingStatus QtHttpClientWrapper::sendReplyToClient (QtHtt
 
 void QtHttpClientWrapper::closeConnection()
 {
+	qCDebug(comm_http_client_track) << "Closing connection for client:" << this->getGuid();
 	// probably filter for request to follow http spec
 	if(m_currentRequest != Q_NULLPTR)
 	{
@@ -364,4 +425,28 @@ void QtHttpClientWrapper::closeConnection()
 		m_parsingStatus = sendReplyToClient(&reply);
 	}
 	m_sockClient->close ();
+}
+
+void QtHttpClientWrapper::closeWebSocketConnection()
+{
+	if (!m_websocketClient.isNull())
+	{
+		qCDebug(comm_http_client_track) << "Closing WebSocket connection for client:" << this->getGuid();
+		m_websocketClient->close();
+	}
+}
+
+void QtHttpClientWrapper::onNewWebSocketConnection() {
+
+	// Handle the pending connection
+	QWebSocket* webSocket = m_websocketServer->nextPendingConnection();
+	if (webSocket != nullptr) {
+		// Manage the WebSocketJsonHandler for this connection
+		m_websocketClient = MAKE_TRACKED_SHARED(WebSocketJsonHandler, webSocket);
+		connect(webSocket, &QWebSocket::disconnected, this, [this]() {
+			qCDebug(comm_http_client_track) << "WebSocket disconnected for client:" << this->getGuid();
+			emit disconnected();
+			deleteLater();
+		});
+	}
 }

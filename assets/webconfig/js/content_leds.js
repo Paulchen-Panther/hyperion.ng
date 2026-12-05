@@ -18,13 +18,13 @@ var bottomRight2bottomLeft = null;
 var bottomLeft2topLeft = null;
 var toggleKeystoneCorrectionArea = false;
 
-var devSPI = ['apa102', 'apa104', 'ws2801', 'lpd6803', 'lpd8806', 'p9813', 'sk6812spi', 'sk6822spi', 'sk9822', 'ws2812spi'];
+var devSPI = ['apa102', 'apa104', 'hd108', 'lpd6803', 'lpd8806', 'p9813', 'sk6812spi', 'sk6822spi', 'sk9822', 'ws2801', 'ws2812spi'];
 var devFTDI = ['apa102_ftdi', 'sk6812_ftdi', 'ws2812_ftdi'];
 var devRPiPWM = ['ws281x'];
 var devRPiGPIO = ['piblaster'];
-var devNET = ['atmoorb', 'cololight', 'fadecandy', 'philipshue', 'nanoleaf', 'razer', 'tinkerforge', 'tpm2net', 'udpe131', 'udpartnet', 'udpddp', 'udph801', 'udpraw', 'wled', 'yeelight'];
-var devSerial = ['adalight', 'dmx', 'atmo', 'sedu', 'tpm2', 'karate'];
-var devHID = ['hyperionusbasp', 'lightpack', 'paintpack', 'rawhid'];
+var devNET = ['atmoorb', 'cololight', 'fadecandy', 'homeassistant', 'philipshue', 'nanoleaf', 'razer', 'tinkerforge', 'tpm2net', 'udpe131', 'udpartnet', 'udpddp', 'udph801', 'udpraw', 'wled', 'yeelight'];
+var devSerial = ['adalight', 'dmx', 'atmo', 'sedu', 'skydimo', 'tpm2', 'karate'];
+var devHID = ['hyperionusbasp', 'lightpack', 'paintpack', 'rawhid', 'robobloq'];
 
 var infoTextDefault = '<span>' + $.i18n("conf_leds_device_info_log") + ' </span><a href="" onclick="SwitchToMenuItem(\'MenuItemLogging\')" style="cursor:pointer">' + $.i18n("main_menu_logging_token") + '</a>';
 
@@ -408,7 +408,7 @@ function createClassicLedLayout(params) {
     params.ledsglength = ledArray.length - params.ledsglength - 1;
   }
 
-  if (params.ledsglength != 0) {
+  if (params.ledsglength > 0) {
     ledArray.splice(params.ledsgpos, params.ledsglength);
   }
 
@@ -649,6 +649,12 @@ $(document).ready(function () {
     $('#led_vis_help').html('<div><div class="led_ex" style="background-color:black;margin-right:5px;margin-top:3px"></div><div style="display:inline-block;vertical-align:top">' + $.i18n('conf_leds_layout_preview_l1') + '</div></div><div class="led_ex" style="background-color:grey;margin-top:3px;margin-right:2px"></div><div class="led_ex" style="background-color: rgb(169, 169, 169);margin-right:5px;margin-top:3px;"></div><div style="display:inline-block;vertical-align:top">' + $.i18n('conf_leds_layout_preview_l2') + '</div>');
   }
 
+  if (isInstanceRunning(window.currentHyperionInstance)) {
+    $("#leds_prev_toggle_live_video").show();
+  } else {
+    $("#leds_prev_toggle_live_video").hide();
+  }
+
   //**************************************************
   // Handle LED-Layout Configuration
   //**************************************************
@@ -786,7 +792,7 @@ $(document).ready(function () {
         $("#ip_cl_gpos").attr({ 'max': maxLEDs - 1 });
 
         var max = maxLEDs - gpos;
-        if (gpos == 0) {
+        if (gpos == 0 && max > 0) {
           --max;
         }
         $("#ip_cl_glength").attr({ 'max': max });
@@ -978,7 +984,7 @@ $(document).ready(function () {
     //Only update Image, if LED Layout Tab is visible
     if (onLedLayoutTab && window.imageStreamActive) {
       setClassByBool('#leds_prev_toggle_live_video', window.imageStreamActive, "btn-danger", "btn-success");
-      var imageData = (event.response.result.image);
+      var imageData = (event.response.data.image);
 
       var image = new Image();
       image.onload = function () {
@@ -1100,6 +1106,7 @@ $(document).ready(function () {
       switch (ledType) {
         case "wled":
         case "cololight":
+        case "homeassistant":
         case "nanoleaf":
           showAllDeviceInputOptions("hostList", false);
         case "apa102":
@@ -1114,6 +1121,7 @@ $(document).ready(function () {
         case "ws2812spi":
         case "piblaster":
         case "ws281x":
+        case "hd108":
 
         //Serial devices
         case "adalight":
@@ -1121,12 +1129,16 @@ $(document).ready(function () {
         case "dmx":
         case "karate":
         case "sedu":
+        case "skydimo":
         case "tpm2":
 
         //FTDI devices
         case "apa102_ftdi":
         case "sk6812_ftdi":
         case "ws2812_ftdi":
+
+        //HID devices
+        case "robobloq":
 
           if (storedAccess === 'expert') {
             filter.discoverAll = true;
@@ -1230,6 +1242,7 @@ $(document).ready(function () {
         case "karate":
         case "dmx":
         case "sedu":
+        case "skydimo":
         case "tpm2": {
           let currentDeviceType = window.serverConfig.device.type;
           if ($.inArray(currentDeviceType, devSerial) === -1) {
@@ -1243,6 +1256,15 @@ $(document).ready(function () {
 
           const rate = conf_editor.getEditor("root.specificOptions.rate").getValue();
           if (rate > 0) {
+            canSave = true;
+          }
+        }
+          break;
+
+        case "robobloq": {
+          const output = conf_editor.getEditor("root.specificOptions.output").getValue();
+          if (output !== "" && output !== "NONE" && output !== "SELECT") {
+            canIdentify = true;
             canSave = true;
           }
         }
@@ -1280,6 +1302,20 @@ $(document).ready(function () {
             const host = conf_editor.getEditor("root.specificOptions.host").getValue();
             const token = conf_editor.getEditor("root.specificOptions.token").getValue();
             if (host !== "" && token !== "") {
+              canIdentify = true;
+              canSave = true;
+            }
+          }
+        }
+          break;
+
+        case "homeassistant": {
+          const hostList = conf_editor.getEditor("root.specificOptions.hostList").getValue();
+          if (hostList !== "SELECT") {
+            const host = conf_editor.getEditor("root.specificOptions.host").getValue();
+            const token = conf_editor.getEditor("root.specificOptions.token").getValue();
+            const entityIds = conf_editor.getEditor("root.specificOptions.entityIds").getValue();
+            if (host !== "" && token !== "" && entityIds) {
               canIdentify = true;
               canSave = true;
             }
@@ -1387,15 +1423,31 @@ $(document).ready(function () {
             getProperties_device(ledType, host, params);
             break;
 
-          case "nanoleaf":
-            $('#btn_wiz_holder').show();
-
-            var token = conf_editor.getEditor("root.specificOptions.token").getValue();
+          case "homeassistant":
+            {
+            const port = conf_editor.getEditor("root.specificOptions.port").getValue();
+            const useSsl = conf_editor.getEditor("root.specificOptions.useSsl").getValue();
+            const token = conf_editor.getEditor("root.specificOptions.token").getValue();
             if (token === "") {
               return;
             }
-            params = { host: host, token: token };
+
+            params = { host, port, useSsl, token, filter: "states" };
             getProperties_device(ledType, host, params);
+            }
+            break;
+
+          case "nanoleaf":
+            {
+              $('#btn_wiz_holder').show();
+
+              const token = conf_editor.getEditor("root.specificOptions.token").getValue();
+              if (token === "") {
+                return;
+              }
+              params = { host, token };
+              getProperties_device(ledType, host, params);
+            }
             break;
 
           case "wled":
@@ -1419,6 +1471,9 @@ $(document).ready(function () {
       const output = conf_editor.getEditor("root.specificOptions.output").getValue();
       if (output === "NONE" || output === "SELECT" || output === "") {
 
+        // Reset info container to default text when output is NONE, SELECT, or empty
+        $("#info_container_text").html(infoTextDefault);
+
         $('#btn_submit_controller').prop('disabled', true);
         $('#btn_test_controller').prop('disabled', true);
         $('#btn_test_controller').hide();
@@ -1434,9 +1489,14 @@ $(document).ready(function () {
             params = { serialPort: output };
             getProperties_device(ledType, output, params);
             break;
+          case "robobloq":
+            params = { output };
+            getProperties_device(ledType, output, params);
+            break;
           case "adalight":
           case "dmx":
           case "sedu":
+          case "skydimo":
           case "tpm2":
           case "apa102":
           case "apa104":
@@ -1452,6 +1512,7 @@ $(document).ready(function () {
           case "apa102_ftdi":
           case "sk6812_ftdi":
           case "ws2812_ftdi":
+          case "hd108":
           default:
         }
 
@@ -1550,17 +1611,69 @@ $(document).ready(function () {
       if (token !== "") {
         let params = {};
 
-        var host = "";
+        let host = "";
         switch (ledType) {
-          case "nanoleaf":
-            host = conf_editor.getEditor("root.specificOptions.host").getValue();
-            if (host === "") {
-              return
+          case "homeassistant":
+            {
+              host = conf_editor.getEditor("root.specificOptions.host").getValue();
+              if (host === "") {
+                return
+              }
+              const port = conf_editor.getEditor("root.specificOptions.port").getValue();
+              const useSsl = conf_editor.getEditor("root.specificOptions.useSsl").getValue();
+              params = { host, port, useSsl, token, filter: "states" };
             }
-            params = { host: host, token: token };
+            break;
+
+          case "nanoleaf":
+            {
+              host = conf_editor.getEditor("root.specificOptions.host").getValue();
+              if (host === "") {
+                return
+              }
+              params = { host, token };
+            }
             break;
           default:
         }
+
+        getProperties_device(ledType, host, params);
+      }
+    });
+
+    conf_editor.watch('root.specificOptions.port', () => {
+
+      const port = conf_editor.getEditor("root.specificOptions.port").getValue();
+      if (port !== "") {
+        let params = {};
+        if (ledType === "homeassistant") {
+          const host = conf_editor.getEditor("root.specificOptions.host").getValue();
+          const token = conf_editor.getEditor("root.specificOptions.token").getValue();
+
+          if (host === "" || token == "") {
+            return
+          }
+          const useSsl = conf_editor.getEditor("root.specificOptions.useSsl").getValue();
+          params = { host, port, useSsl, token, filter: "states" };
+
+          getProperties_device(ledType, host, params);
+        }
+      }
+    });
+
+    conf_editor.watch('root.specificOptions.useSsl', () => {
+
+      let params = {};
+      if (ledType === "homeassistant") {
+        const host = conf_editor.getEditor("root.specificOptions.host").getValue();
+        const token = conf_editor.getEditor("root.specificOptions.token").getValue();
+
+        if (host === "" || token == "") {
+          return
+        }
+        const port = conf_editor.getEditor("root.specificOptions.port").getValue();
+        const useSsl = conf_editor.getEditor("root.specificOptions.useSsl").getValue();
+        params = { host, port, useSsl, token, filter: "states" };
 
         getProperties_device(ledType, host, params);
       }
@@ -1638,6 +1751,19 @@ $(document).ready(function () {
       }
     });
 
+    conf_editor.watch('root.specificOptions.whiteAlgorithm', () => {
+      const hardwareLedCount = conf_editor.getEditor("root.generalOptions.hardwareLedCount").getValue();
+      switch (ledType) {
+        case "wled":
+          validateWledLedCount(hardwareLedCount);
+          break;
+        case "udpraw":
+          validateUdpRawLedCount(hardwareLedCount);
+          break;
+        default:
+      }
+    });
+
     //Handle Hardware Led Count constraint list
     conf_editor.watch('root.generalOptions.hardwareLedCountList', () => {
       var hwLedCountSelected = conf_editor.getEditor("root.generalOptions.hardwareLedCountList").getValue();
@@ -1646,14 +1772,27 @@ $(document).ready(function () {
 
     //Handle Hardware Led update and constraints
     conf_editor.watch('root.generalOptions.hardwareLedCount', () => {
-      var hardwareLedCount = conf_editor.getEditor("root.generalOptions.hardwareLedCount").getValue();
+      const hardwareLedCount = conf_editor.getEditor("root.generalOptions.hardwareLedCount").getValue();
       switch (ledType) {
         case "wled":
           validateWledLedCount(hardwareLedCount);
           break;
+        case "udpraw":
+          validateUdpRawLedCount(hardwareLedCount);
+          break;
         default:
       }
     });
+
+    conf_editor.watch('root.specificOptions.entityIds', () => {
+      var entityIds = conf_editor.getEditor("root.specificOptions.entityIds").getValue();
+      if (entityIds.length > 0) {
+        $('#btn_test_controller').prop('disabled', false);
+      } else {
+        $('#btn_test_controller').prop('disabled', true);
+      }
+    });
+
   });
 
   //philipshueentertainment backward fix
@@ -1684,14 +1823,14 @@ $(document).ready(function () {
     else if ($.inArray(ledDevices[idx], devHID) != -1)
       optArr[4].push(ledDevices[idx]);
     else if (ledDevices[idx].endsWith("_ftdi")) {
-      var title = ledDevices[idx].replace('_ftdi','');
+      var title = ledDevices[idx].replace('_ftdi', '');
       optArr[5].push(ledDevices[idx] + ":" + title);
     }
     else
       optArr[6].push(ledDevices[idx]);
   }
 
-  $("#leddevices").append(createSel(optArr[0], $.i18n('conf_leds_optgroup_RPiSPI')));
+  $("#leddevices").append(createSel(optArr[0], $.i18n('conf_leds_optgroup_SPI')));
   $("#leddevices").append(createSel(optArr[1], $.i18n('conf_leds_optgroup_RPiPWM')));
   $("#leddevices").append(createSel(optArr[2], $.i18n('conf_leds_optgroup_RPiGPIO')));
   $("#leddevices").append(createSel(optArr[3], $.i18n('conf_leds_optgroup_network')));
@@ -1734,28 +1873,54 @@ $(document).ready(function () {
 
   // Identify/ Test LED-Device
   $("#btn_test_controller").off().on("click", function () {
-    var ledType = $("#leddevices").val();
+    const ledType = $("#leddevices").val();
     let params = {};
 
     switch (ledType) {
       case "cololight":
       case "wled":
-        var host = conf_editor.getEditor("root.specificOptions.host").getValue();
-        params = { host: host };
+        {
+          const host = conf_editor.getEditor("root.specificOptions.host").getValue();
+          params = { host: host };
+        }
+        break;
+
+      case "homeassistant":
+        {
+          const host = conf_editor.getEditor("root.specificOptions.host").getValue();
+          const port = conf_editor.getEditor("root.specificOptions.port").getValue();
+          const useSsl = conf_editor.getEditor("root.specificOptions.useSsl").getValue();
+          const token = conf_editor.getEditor("root.specificOptions.token").getValue();
+          const entityIds = conf_editor.getEditor("root.specificOptions.entityIds").getValue();
+          params = { host, port, useSsl, token, entity_id: entityIds };
+        }
         break;
 
       case "nanoleaf":
-        var host = conf_editor.getEditor("root.specificOptions.host").getValue();
-        var token = conf_editor.getEditor("root.specificOptions.token").getValue();
-        params = { host: host, token: token };
+        {
+          const host = conf_editor.getEditor("root.specificOptions.host").getValue();
+          const token = conf_editor.getEditor("root.specificOptions.token").getValue();
+          params = { host, token };
+        }
+        break;
+
+      case "robobloq":
+        params = Object.assign(
+          {},
+          conf_editor.getEditor("root.generalOptions").getValue(),
+          conf_editor.getEditor("root.specificOptions").getValue()
+        );
         break;
 
       case "adalight":
-        var currentLedCount = conf_editor.getEditor("root.generalOptions.hardwareLedCount").getValue();
-        params = Object.assign(conf_editor.getEditor("root.generalOptions").getValue(),
-          conf_editor.getEditor("root.specificOptions").getValue(),
-          { currentLedCount }
-        );
+      case "skydimo":
+        {
+          const currentLedCount = conf_editor.getEditor("root.generalOptions.hardwareLedCount").getValue();
+          params = Object.assign(conf_editor.getEditor("root.generalOptions").getValue(),
+            conf_editor.getEditor("root.specificOptions").getValue(),
+            { currentLedCount }
+          );
+        }
       default:
     }
 
@@ -1878,6 +2043,7 @@ function saveLedConfig(genDefLayout = false) {
       }
       break;
 
+    case "homeassistant":
     case "nanoleaf":
     case "wled":
     case "yeelight":
@@ -1891,6 +2057,7 @@ function saveLedConfig(genDefLayout = false) {
     case "dmx":
     case "karate":
     case "sedu":
+    case "skydimo":
     case "tpm2":
     case "apa102":
     case "apa104":
@@ -1906,6 +2073,7 @@ function saveLedConfig(genDefLayout = false) {
     case "apa102_ftdi":
     case "sk6812_ftdi":
     case "ws2812_ftdi":
+    case "hd108":
     default:
       if (genDefLayout === true) {
         ledConfig = {
@@ -1925,7 +2093,7 @@ function saveLedConfig(genDefLayout = false) {
       break;
   }
 
-  //Rewrite whole LED & Layout configuration, in case changes were done accross tabs and no default layout
+  //Rewrite whole LED & Layout configuration, in case changes were done across tabs and no default layout
   if (genDefLayout !== true) {
     result.ledConfig = getLedConfig();
     result.leds = JSON.parse(aceEdt.getText());
@@ -1958,6 +2126,8 @@ var updateOutputSelectList = function (ledType, discoveryInfo) {
     ledTypeGroup = "devNET";
   } else if ($.inArray(ledType, devSerial) != -1) {
     ledTypeGroup = "devSerial";
+  } else if ($.inArray(ledType, devHID) != -1) {
+    ledTypeGroup = "devHID";
   } else if ($.inArray(ledType, devSPI) != -1) {
     ledTypeGroup = "devSPI";
   } else if ($.inArray(ledType, devFTDI) != -1) {
@@ -2054,9 +2224,10 @@ var updateOutputSelectList = function (ledType, discoveryInfo) {
           case "dmx":
           case "karate":
           case "sedu":
+          case "skydimo":
           case "tpm2":
             for (const device of discoveryInfo.devices) {
-              if (device.udev) {
+              if (device.udev || device.byId) {
                 enumVals.push(device.systemLocation);
               } else {
                 enumVals.push(device.portName);
@@ -2084,6 +2255,49 @@ var updateOutputSelectList = function (ledType, discoveryInfo) {
         }
       }
       break;
+
+    case "devHID": {
+      key = "output";
+
+      if (discoveryInfo.devices.length === 0) {
+        enumVals.push("NONE");
+        enumTitleVals.push($.i18n('edt_dev_spec_devices_discovered_none'));
+        $('#btn_submit_controller').prop('disabled', true);
+        showAllDeviceInputOptions(key, false);
+      }
+      else {
+        for (const device of discoveryInfo.devices) {
+          enumVals.push(device.path);
+
+          let title = device.product || device.manufacturer || "HID";
+          if (device.serialNumber) {
+            title += " - " + device.serialNumber;
+          }
+
+          const identifiers = [device.vendorIdentifier, device.productIdentifier].filter(Boolean);
+          if (identifiers.length > 0) {
+            title += " (" + identifiers.join("|") + ")";
+          }
+          enumTitleVals.push(title);
+        }
+
+        const configuredDeviceType = window.serverConfig.device.type;
+        const configuredOutput = window.serverConfig.device.output;
+        if (ledType === configuredDeviceType) {
+          if ($.inArray(configuredOutput, enumVals) != -1) {
+            enumDefaultVal = configuredOutput;
+          } else if (configuredOutput) {
+            enumVals.push(configuredOutput);
+            enumTitleVals.push(configuredOutput);
+            enumDefaultVal = configuredOutput;
+          }
+        }
+        else {
+          addSelect = true;
+        }
+      }
+      break;
+    }
 
     case "devFTDI":
       key = "output";
@@ -2162,6 +2376,7 @@ var updateOutputSelectList = function (ledType, discoveryInfo) {
           case "sk6822spi":
           case "sk9822":
           case "ws2812spi":
+          case "hd108":
           case "piblaster":
             for (const device of discoveryInfo.devices) {
               enumVals.push(device.systemLocation);
@@ -2271,25 +2486,35 @@ async function identify_device(type, params) {
 }
 
 function updateElements(ledType, key) {
-  var canLayout = false;
+  let canLayout = false;
+
   if (devicesProperties[ledType][key]) {
-    var hardwareLedCount = 1;
+    let hardwareLedCount = 1;
+    const ledProperties = devicesProperties[ledType][key];
     switch (ledType) {
       case "cololight":
-        var ledProperties = devicesProperties[ledType][key];
-
         if (ledProperties) {
           hardwareLedCount = ledProperties.ledCount;
         }
         conf_editor.getEditor("root.generalOptions.hardwareLedCount").setValue(hardwareLedCount);
         break;
+
+      case "robobloq":
+        if (conf_editor.getEditor("root.specificOptions.output").getValue() !== key) {
+          break;
+        }
+        if (ledProperties && ledProperties.ledCount > 0) {
+          conf_editor.getEditor("root.generalOptions.hardwareLedCount").setValue(ledProperties.ledCount);
+          disableAutoResolvedGeneralOptions();
+        }
+        updateRobobloqDeviceInfo(ledProperties);
+        break;
+
       case "wled":
         updateElementsWled(ledType, key);
         break;
 
       case "nanoleaf":
-        var ledProperties = devicesProperties[ledType][key];
-
         if (ledProperties) {
           hardwareLedCount = ledProperties.ledCount;
           canLayout = true;
@@ -2298,26 +2523,23 @@ function updateElements(ledType, key) {
         break;
 
       case "udpraw":
-        var ledProperties = devicesProperties[ledType][key];
-
-        if (ledProperties && ledProperties.maxLedCount) {
+        if (ledProperties) {
           hardwareLedCount = conf_editor.getEditor("root.generalOptions.hardwareLedCount").getValue();
-          var maxLedCount = ledProperties.maxLedCount;
-          if (hardwareLedCount > maxLedCount) {
-            showInfoDialog('warning', $.i18n("conf_leds_config_warning"), $.i18n('conf_leds_error_hwled_gt_maxled', hardwareLedCount, maxLedCount, maxLedCount));
-            hardwareLedCount = maxLedCount;
-          }
-          updateJsonEditorRange(conf_editor, "root.generalOptions", "hardwareLedCount", 1, maxLedCount, hardwareLedCount);
+          validateUdpRawLedCount(hardwareLedCount);
         }
+        break;
+
+      case "homeassistant":
+        updateElementsHomeAssistant(ledType, key);
+        hardwareLedCount = 1;
+        conf_editor.getEditor("root.generalOptions.hardwareLedCount").setValue(hardwareLedCount);
         break;
 
       case "atmo":
       case "karate":
-        var ledProperties = devicesProperties[ledType][key];
-
         if (ledProperties && ledProperties.ledCount) {
           if (ledProperties.ledCount.length > 0) {
-            var configuredLedCount = window.serverConfig.device.hardwareLedCount;
+            const configuredLedCount = window.serverConfig.device.hardwareLedCount;
             showInputOptionForItem(conf_editor, 'generalOptions', "hardwareLedCount", false);
             updateJsonEditorSelection(conf_editor, 'root.generalOptions', "hardwareLedCountList", { "title": "edt_dev_general_hardwareLedCount_title" },
               ledProperties.ledCount.map(String), [], configuredLedCount);
@@ -2326,7 +2548,6 @@ function updateElements(ledType, key) {
         break;
 
       case "razer":
-        var ledProperties = devicesProperties[ledType][key];
         if (ledProperties) {
           conf_editor.getEditor("root.generalOptions.hardwareLedCount").setValue(ledProperties.maxLedCount);
           $("#ip_ma_ledshoriz").val(ledProperties.maxColumn);
@@ -2358,6 +2579,39 @@ function updateElements(ledType, key) {
     $('#btn_layout_controller').prop('disabled', true);
     $('#btn_submit_controller').attr('disabled', true);
   }
+}
+
+function updateRobobloqDeviceInfo(deviceProperties) {
+  if (!deviceProperties || jQuery.isEmptyObject(deviceProperties)) {
+    $("#info_container_text").html(infoTextDefault);
+    return;
+  }
+
+  const details = [];
+  if (deviceProperties.physicalSize > 0) {
+    details.push({
+      label: $.i18n("conf_leds_device_info_screen_diagonal"),
+      value: deviceProperties.physicalSize + "\u2033"
+    });
+  }
+
+  if (deviceProperties.firmwareVersion) {
+    details.push({
+      label: $.i18n("conf_leds_device_info_firmware_version"),
+      value: deviceProperties.firmwareVersion
+    });
+  }
+
+  const infoContainer = $("#info_container_text").empty();
+  if (details.length > 0) {
+    const detailsList = $("<dl>").addClass("device-info-list").appendTo(infoContainer);
+    for (const detail of details) {
+      $("<dt>").text(detail.label + ":").appendTo(detailsList);
+      $("<dd>").text(detail.value).appendTo(detailsList);
+    }
+  }
+
+  infoContainer.append(infoTextDefault);
 }
 
 function showAllDeviceInputOptions(showForKey, state) {
@@ -2408,34 +2662,116 @@ function validateWledSegmentConfig(streamSegmentId) {
 function validateWledLedCount(hardwareLedCount) {
 
   if (!jQuery.isEmptyObject(devicesProperties)) {
-    var host = conf_editor.getEditor("root.specificOptions.host").getValue();
-    var ledDeviceProperties = devicesProperties["wled"][host];
+    const host = conf_editor.getEditor("root.specificOptions.host").getValue();
+    const ledDeviceProperties = devicesProperties["wled"]?.[host] || {};
 
     if (ledDeviceProperties) {
-
-      var streamProtocol = conf_editor.getEditor("root.specificOptions.streamProtocol").getValue();
+      const streamProtocol = conf_editor.getEditor("root.specificOptions.streamProtocol").getValue();
       if (streamProtocol === "RAW") {
-        var maxLedCount = 490;
         if (ledDeviceProperties.maxLedCount) {
-          //WLED not DDP ready
-          maxLedCount = ledDeviceProperties.maxLedCount;
+          const whiteAlgorithm = conf_editor.getEditor("root.specificOptions.whiteAlgorithm").getValue();
+          let maxLedCount;
+          if (whiteAlgorithm === "white_off") {
+            maxLedCount = ledDeviceProperties.maxLedCount.rgb;
+          } else {
+            maxLedCount = ledDeviceProperties.maxLedCount.rgbw;
+          }
           if (hardwareLedCount > maxLedCount) {
             showInfoDialog('warning', $.i18n("conf_leds_config_warning"), $.i18n('conf_leds_error_hwled_gt_maxled', hardwareLedCount, maxLedCount, maxLedCount));
             hardwareLedCount = maxLedCount;
             conf_editor.getEditor("root.generalOptions.hardwareLedCount").setValue(hardwareLedCount);
             conf_editor.getEditor("root.specificOptions.streamProtocol").setValue("RAW");
           }
-        } else {
+        } else if (hardwareLedCount > maxLedCount) {
           //WLED is DDP ready
-          if (hardwareLedCount > maxLedCount) {
-            var newStreamingProtocol = "DDP";
+            const newStreamingProtocol = "DDP";
             showInfoDialog('warning', $.i18n("conf_leds_config_warning"), $.i18n('conf_leds_error_hwled_gt_maxled_protocol', hardwareLedCount, maxLedCount, newStreamingProtocol));
             conf_editor.getEditor("root.specificOptions.streamProtocol").setValue(newStreamingProtocol);
           }
+      }
+    }
+  }
+}
+
+function validateUdpRawLedCount(hardwareLedCount) {
+  if (!jQuery.isEmptyObject(devicesProperties)) {
+    const host = conf_editor.getEditor("root.specificOptions.host").getValue();
+    const ledDeviceProperties = devicesProperties["udpraw"]?.[host] || {};
+
+    if (ledDeviceProperties) {
+      if (ledDeviceProperties.maxLedCount) {
+        const whiteAlgorithm = conf_editor.getEditor("root.specificOptions.whiteAlgorithm").getValue();
+        let maxLedCount;
+        if (whiteAlgorithm === "white_off") {
+          maxLedCount = ledDeviceProperties.maxLedCount.rgb;
+        } else {
+          maxLedCount = ledDeviceProperties.maxLedCount.rgbw;
+        }
+        if (hardwareLedCount > maxLedCount) {
+          showInfoDialog('warning', $.i18n("conf_leds_config_warning"), $.i18n('conf_leds_error_hwled_gt_maxled', hardwareLedCount, maxLedCount, maxLedCount));
+          hardwareLedCount = maxLedCount;
+          conf_editor.getEditor("root.generalOptions.hardwareLedCount").setValue(hardwareLedCount);
         }
       }
     }
   }
+}
+
+function updateElementsHomeAssistant(ledType, key) {
+
+  // Get configured device's details
+  var configuredDeviceType = window.serverConfig.device.type;
+  var configuredHost = window.serverConfig.device.host;
+  var host = conf_editor.getEditor("root.specificOptions.host").getValue();
+
+  // New light selection list values
+  var enumVals = [];
+  var enumTitleVals = [];
+  var enumDefaultVal = [];
+
+  if (devicesProperties[ledType] && devicesProperties[ledType][key]) {
+    var ledDeviceProperties = devicesProperties[ledType][key];
+
+    if (!jQuery.isEmptyObject(ledDeviceProperties)) {
+      if (ledDeviceProperties && ledDeviceProperties.lightEntities) {
+
+
+        for (const light of ledDeviceProperties.lightEntities) {
+          enumVals.push(light.entity_id);
+          enumTitleVals.push(light.attributes.friendly_name);
+        }
+
+      }
+    }
+  }
+
+  // Select configured device
+  if (configuredDeviceType == ledType && configuredHost == host) {
+    let configuredEntityIds = window.serverConfig.device.entityIds;
+    for (const light of configuredEntityIds) {
+      if ($.inArray(enumVals, light) != -1) {
+        enumVals.push(light);
+      }
+      enumDefaultVal.push(light);
+    }
+  }
+
+  if (enumVals.length < 1) {
+    enumVals.push("NONE");
+    enumTitleVals.push($.i18n('edt_dev_spec_lights_discovered_none'));
+  }
+  else {
+    $('#btn_wiz_holder').show();
+  }
+
+
+  let addSchemaElements = {
+    "uniqueItems": true,
+    "minItems": 1,
+    "required": true
+  };
+
+  updateJsonEditorMultiSelection(conf_editor, 'root.specificOptions', 'entityIds', addSchemaElements, enumVals, enumTitleVals, enumDefaultVal);
 }
 
 function updateElementsWled(ledType, key) {
@@ -2533,6 +2869,7 @@ function updateElementsWled(ledType, key) {
   }
   showInputOptionForItem(conf_editor, "root.specificOptions.segments", "switchOffOtherSegments", showAdditionalOptions);
 }
+
 function sortByPanelCoordinates(arr, topToBottom, leftToRight) {
   arr.sort((a, b) => {
     //Nanoleaf corodinates start at bottom left, therefore reverse topToBottom
@@ -2591,7 +2928,7 @@ function nanoleafGeneratelayout(panelLayout, panelOrderTopDown, panelOrderLeftRi
     29: { name: "4DLightstrip", led: true, sideLengthX: 50, sideLengthY: 50 },
     30: { name: "Skylight Panel", led: true, sideLengthX: 180, sideLengthY: 180 },
     31: { name: "SkylightControllerPrimary", led: true, sideLengthX: 180, sideLengthY: 180 },
-    32: { name: "SkylightControllerPassive", led: true, sideLengthX: 180, sideLengthY: 180 },            
+    32: { name: "SkylightControllerPassive", led: true, sideLengthX: 180, sideLengthY: 180 },
     999: { name: "Unknown", led: true, sideLengthX: 100, sideLengthY: 100 }
   };
 

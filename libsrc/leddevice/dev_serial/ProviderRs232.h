@@ -19,12 +19,7 @@ public:
 	///
 	/// @brief Constructs a RS232 LED-device
 	///
-	ProviderRs232(const QJsonObject &deviceConfig);
-
-	///
-	/// @brief Destructor of the UDP LED-device
-	///
-	~ProviderRs232() override;
+	explicit ProviderRs232(const QJsonObject &deviceConfig);
 
 	///
 	/// @brief Send an update to the RS232 device to identify it.
@@ -130,6 +125,14 @@ protected slots:
 	virtual void readFeedback();
 
 private:
+
+	/// @brief Discover symbolic link devices in the given directory with the specified filter
+	///
+	/// @param[in] deviceList The list to append discovered devices to
+	/// @param[in] deviceDirectory The directory to search for symbolic link devices
+	/// @param[in] deviceFilter The filter to apply when searching for devices
+	/// @param[in] tag The tag to indicate how the device was discovered
+	void discoverSymlinkDevices(QJsonArray& deviceList, const QString& deviceDirectory, const QStringList& deviceFilter, const QString& tag);
 
 	///
 	/// @brief Try to open device if not opened

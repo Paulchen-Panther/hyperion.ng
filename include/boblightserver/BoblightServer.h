@@ -6,6 +6,10 @@
 // Qt includes
 #include <QSet>
 #include <QJsonDocument>
+#include <QWeakPointer>
+
+// boblight includes
+#include <boblightserver/BoblightClientConnection.h>
 
 // Hyperion includes
 #include <utils/Logger.h>
@@ -14,8 +18,7 @@
 // settings
 #include <utils/settings.h>
 
-class BoblightClientConnection;
-class IHyperion;
+class Hyperion;
 class QTcpServer;
 
 ///
@@ -31,7 +34,7 @@ public:
 	/// @param hyperion Hyperion instance
 	/// @param port port number on which to start listening for connections
 	///
-	BoblightServer(IHyperion* hyperion, const QJsonDocument& config);
+	explicit BoblightServer(const QSharedPointer<Hyperion>& hyperionInstance, const QJsonDocument& config);
 	~BoblightServer() override;
 
 	///
@@ -76,8 +79,8 @@ private slots:
 	void closedConnection(BoblightClientConnection * connection);
 
 private:
-	/// Hyperion instance
-	IHyperion* _hyperion;
+	/// Hyperion instance pointer
+	QWeakPointer<Hyperion> _hyperionWeak;
 
 	/// The TCP server object
 	QTcpServer * _server;
@@ -89,7 +92,7 @@ private:
 	int _priority;
 
 	/// Logger instance
-	Logger * _log;
+	QSharedPointer<Logger> _log;
 
 	// current port
 	uint16_t  _port;

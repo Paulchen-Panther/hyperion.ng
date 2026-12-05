@@ -5,7 +5,10 @@ endif()
 add_library(hyperion-utils
 	# Global defines/signal sharing
 	${CMAKE_SOURCE_DIR}/include/utils/global_defines.h
+	${CMAKE_SOURCE_DIR}/include/utils/Packed.h
 	${CMAKE_SOURCE_DIR}/include/utils/GlobalSignals.h
+	# Error signal handler
+	${CMAKE_SOURCE_DIR}/include/utils/ErrorManager.h
 	# Color ARGB/BGR/RGB/RGBA/RGBW etc. structures
 	${CMAKE_SOURCE_DIR}/include/utils/ColorArgb.h
 	${CMAKE_SOURCE_DIR}/libsrc/utils/ColorArgb.cpp
@@ -16,11 +19,14 @@ add_library(hyperion-utils
 	${CMAKE_SOURCE_DIR}/include/utils/ColorRgba.h
 	${CMAKE_SOURCE_DIR}/libsrc/utils/ColorRgba.cpp
 	${CMAKE_SOURCE_DIR}/include/utils/ColorRgbScalar.h
+	${CMAKE_SOURCE_DIR}/libsrc/utils/ColorRgbScalar.cpp	
 	${CMAKE_SOURCE_DIR}/include/utils/ColorRgbw.h
 	${CMAKE_SOURCE_DIR}/libsrc/utils/ColorRgbw.cpp
 	# Image declaration
 	${CMAKE_SOURCE_DIR}/include/utils/Image.h
+	${CMAKE_SOURCE_DIR}/libsrc/utils/Image.cpp
 	${CMAKE_SOURCE_DIR}/include/utils/ImageData.h
+	${CMAKE_SOURCE_DIR}/libsrc/utils/ImageData.cpp
 	# Image resampler
 	${CMAKE_SOURCE_DIR}/include/utils/ImageResampler.h
 	${CMAKE_SOURCE_DIR}/libsrc/utils/ImageResampler.cpp
@@ -57,6 +63,7 @@ add_library(hyperion-utils
 	${CMAKE_SOURCE_DIR}/libsrc/utils/RgbToRgbw.cpp
 	${CMAKE_SOURCE_DIR}/include/utils/RgbTransform.h
 	${CMAKE_SOURCE_DIR}/libsrc/utils/RgbTransform.cpp
+	${CMAKE_SOURCE_DIR}/include/utils/KelvinToRgb.h	
 	# System info class
 	${CMAKE_SOURCE_DIR}/include/utils/SysInfo.h
 	${CMAKE_SOURCE_DIR}/libsrc/utils/SysInfo.cpp
@@ -72,8 +79,13 @@ add_library(hyperion-utils
 	${CMAKE_SOURCE_DIR}/include/utils/Sleep.h
 	# Wait event loop function
 	${CMAKE_SOURCE_DIR}/include/utils/WaitTime.h
-	# Weak connection
+	# Tracking Shared objects' memory
+	${CMAKE_SOURCE_DIR}/include/utils/MemoryTracker.h
+	${CMAKE_SOURCE_DIR}/libsrc/utils/MemoryTracker.cpp
+	# Weak Ptrs utilities
 	${CMAKE_SOURCE_DIR}/include/utils/WeakConnect.h
+	# Thread utilities
+	${CMAKE_SOURCE_DIR}/include/utils/ThreadUtils.h
 	# Semver namespace
 	${CMAKE_SOURCE_DIR}/include/utils/version.hpp
 	# Oklab color space
@@ -90,9 +102,13 @@ target_link_libraries(hyperion-utils
 	Qt${QT_VERSION_MAJOR}::Network
 )
 
-target_include_directories(hyperion-utils PRIVATE
-	${CMAKE_SOURCE_DIR}/dependencies/include
-)
+if(WIN32)
+	target_link_libraries(hyperion-utils dbghelp)
+endif()
+
+if(UNIX AND NOT APPLE)
+	target_link_libraries(hyperion-utils atomic)
+endif()
 
 if(ENABLE_EFFECTENGINE)
 	# SysInfo only needs the Python version string, so no link dependency on the python target

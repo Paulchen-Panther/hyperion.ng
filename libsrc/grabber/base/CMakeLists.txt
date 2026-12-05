@@ -8,6 +8,7 @@ add_library(grabber-base
 )
 
 target_link_libraries(grabber-base
+	grabber
 	events
 	hyperion-utils
 	Qt${QT_VERSION_MAJOR}::Core

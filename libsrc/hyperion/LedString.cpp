@@ -1,45 +1,33 @@
-// STL includes
-
-#include <cstring>
-#include <iostream>
-
-// hyperion includes
 #include <hyperion/LedString.h>
 
-// QT includes
 #include <QJsonObject>
 
-std::vector<Led>& LedString::leds()
+#include <utils/Logger.h>
+
+QVector<Led>& LedString::leds()
 {
 	return _leds;
 }
 
-const std::vector<Led>& LedString::leds() const
+const QVector<Led>& LedString::leds() const
 {
 	return _leds;
 }
 
-std::vector<int>& LedString::blacklistedLedIds()
+QVector<int>& LedString::blacklistedLedIds()
 {
 	return _blacklistedLedIds;
 }
 
-const std::vector<int>& LedString::blacklistedLedIds() const
+const QVector<int>& LedString::blacklistedLedIds() const
 {
 	return _blacklistedLedIds;
 }
 
-bool LedString::hasBlackListedLeds()
+bool LedString::hasBlackListedLeds() const
 {
+	return !_blacklistedLedIds.isEmpty();
 
-	if (_blacklistedLedIds.size() > 0)
-	{
-		return true;
-	}
-	else
-	{
-		return false;
-	}
 }
 
 /**
@@ -47,14 +35,24 @@ bool LedString::hasBlackListedLeds()
  * ordering of the RGB channels
  * @param ledsConfig   The configuration of the led areas
  * @param deviceOrder  The default RGB channel ordering
+ * @param ledsUsed     The maximum number of LEDs used from the configuration
  * @return The constructed ledstring
  */
-LedString LedString::createLedString(const QJsonArray& ledConfigArray, const ColorOrder deviceOrder)
+LedString LedString::createLedString(const QJsonArray& ledConfigArray, const ColorOrder deviceOrder, int maxLeds)
 {
 	LedString ledString;
 	const QString deviceOrderStr = colorOrderToString(deviceOrder);
 
-	for (signed i = 0; i < ledConfigArray.size(); ++i)
+	auto configuredLeds = ledConfigArray.size();
+	auto ledsUsed = configuredLeds;
+
+	if (ledsUsed > maxLeds)
+	{
+		ledsUsed = maxLeds;
+		Warning(Logger::getInstance("HYPERION"),"More LEDs configured [%d] via the layout than supported by the device [%d]. Using first [%d] layout entries", configuredLeds, maxLeds, ledsUsed);
+	}
+
+	for (signed i = 0; i < ledsUsed; ++i)
 	{
 		const QJsonObject& ledConfig = ledConfigArray[i].toObject();
 		Led led;

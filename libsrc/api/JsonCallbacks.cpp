@@ -9,57 +9,103 @@
 #include <hyperion/PriorityMuxer.h>
 #include <utils/ColorSys.h>
 #include <hyperion/ImageProcessor.h>
+#include <effectengine/EffectFileHandler.h>
+#include <db/SettingsTable.h>
 
 #include <QDateTime>
 #include <QVariant>
 #include <QImage>
 #include <QBuffer>
 
-using namespace hyperion;
+Q_LOGGING_CATEGORY(api_callback_msg, "hyperion.api.callback.msg");
+Q_LOGGING_CATEGORY(api_callback_image, "hyperion.api.callback.image");
+Q_LOGGING_CATEGORY(api_callback_leds, "hyperion.api.callback.leds");
 
-JsonCallbacks::JsonCallbacks(Logger *log, const QString& peerAddress, QObject* parent)
+// Constants
+namespace {
+	bool const IS_IMAGE_SIZE_LIMITED{ true };
+	int const MAX_CALLBACK_IMAGE_WIDTH{ 1280 };
+	constexpr std::chrono::milliseconds MAX_IMAGE_EMISSION_INTERVAL{ 40 }; // 25 Hz
+	constexpr std::chrono::milliseconds MAX_LED_DEVICE_DATA_EMISSION_INTERVAL{ 10 }; // 100 Hz
+} //End of constants
+
+JsonCallbacks::JsonCallbacks(QSharedPointer<Logger> log, const QString& peerAddress, QObject* parent)
 	: QObject(parent)
 	, _log (log)
-	, _hyperion(nullptr)
+	, _hyperionWeak(nullptr)
+	, _instanceManagerWeak(HyperionIManager::getInstanceWeak())
 	, _peerAddress (peerAddress)
-	, _componentRegister(nullptr)
-	, _prioMuxer(nullptr)
+	, _componentRegisterWeak(nullptr)
+	, _prioMuxerWeak(nullptr)
 	, _islogMsgStreamingActive(false)
+	, _lastLedUpdateTime(0)
+	, _lastImageUpdateTime(0)
+	, _isImageSizeLimited(IS_IMAGE_SIZE_LIMITED)
 {
+	TRACK_SCOPE();
 	qRegisterMetaType<PriorityMuxer::InputsMap>("InputsMap");
+
+	if (auto mgr = _instanceManagerWeak.toStrongRef())
+	{
+		connect(mgr.get(), &HyperionIManager::instanceStateChanged, this, &JsonCallbacks::handleInstanceStateChange);
+	}
+}
+
+JsonCallbacks::~JsonCallbacks()
+{
+	TRACK_SCOPE();
+}
+
+void JsonCallbacks::handleInstanceStateChange(InstanceState state, quint8 instanceID, const QString& /*name */)
+{
+	switch (state)
+	{
+	case InstanceState::H_STOPPED:
+	{
+		if (instanceID == _instanceID)
+		{
+			setSubscriptionsTo(NO_INSTANCE_ID);
+		}
+	}
+	[[fallthrough]];
+	case InstanceState::H_ON_STOP:
+	case InstanceState::H_STARTING:
+	case InstanceState::H_STARTED:
+	case InstanceState::H_CREATED:
+	case InstanceState::H_DELETED:
+		break;
+	}
 }
 
 bool JsonCallbacks::subscribe(const Subscription::Type cmd)
 {
+	if (_subscribedCommands.contains(cmd))
+	{
+		return true;
+	}
+
+	QSharedPointer<Hyperion> hyperion = _hyperionWeak.toStrongRef();
+
 	switch (cmd) {
-	case Subscription::AdjustmentUpdate:
-		connect(_hyperion, &Hyperion::adjustmentChanged, this, &JsonCallbacks::handleAdjustmentChange);
-	break;
-	case Subscription::ComponentsUpdate:
-		connect(_componentRegister, &ComponentRegister::updatedComponentState, this, &JsonCallbacks::handleComponentState);
-	break;
-#if defined(ENABLE_EFFECTENGINE)
+
+	// Global subscriptions
 	case Subscription::EffectsUpdate:
-		connect(_hyperion, &Hyperion::effectListUpdated, this, &JsonCallbacks::handleEffectListChange);
-	break;
+#if defined(ENABLE_EFFECTENGINE)
+		if (auto fh = EffectFileHandler::getInstance())
+		{
+			connect(fh.data(), &EffectFileHandler::effectListChanged, this, &JsonCallbacks::handleEffectListChange);
+		}
 #endif
+	break;
+
 	case Subscription::EventUpdate:
 		connect(EventHandler::getInstance().data(), &EventHandler::signalEvent, this, &JsonCallbacks::handleEventUpdate);
 	break;
-	case Subscription::ImageToLedMappingUpdate:
-		connect(_hyperion, &Hyperion::imageToLedsMappingChanged, this, &JsonCallbacks::handleImageToLedsMappingChange);
-	break;
-	case Subscription::ImageUpdate:
-		connect(_hyperion,  &Hyperion::currentImage, this, &JsonCallbacks::handleImageUpdate);
-	break;
 	case Subscription::InstanceUpdate:
-		connect(HyperionIManager::getInstance(), &HyperionIManager::change, this, &JsonCallbacks::handleInstanceChange);
-	break;
-	case Subscription::LedColorsUpdate:
-		connect(_hyperion, &Hyperion::rawLedColors, this, &JsonCallbacks::handleLedColorUpdate);
-	break;
-	case Subscription::LedsUpdate:
-		connect(_hyperion, &Hyperion::settingsChanged, this, &JsonCallbacks::handleLedsConfigChange);
+		if (auto mgr = _instanceManagerWeak.toStrongRef())
+		{
+			connect(mgr.get(), &HyperionIManager::change, this, &JsonCallbacks::handleInstanceChange);
+		}
 	break;
 	case Subscription::LogMsgUpdate:
 		if (!_islogMsgStreamingActive)
@@ -70,17 +116,67 @@ bool JsonCallbacks::subscribe(const Subscription::Type cmd)
 		}
 		connect(LoggerManager::getInstance().data(), &LoggerManager::newLogMessage, this, &JsonCallbacks::handleLogMessageUpdate);
 	break;
-	case Subscription::PrioritiesUpdate:
-		connect(_prioMuxer, &PriorityMuxer::prioritiesChanged, this, &JsonCallbacks::handlePriorityUpdate);
-	break;
 	case Subscription::SettingsUpdate:
-		connect(_hyperion, &Hyperion::settingsChanged, this, &JsonCallbacks::handleSettingsChange);
+		if (auto mgr = _instanceManagerWeak.toStrongRef())
+		{
+			connect(mgr.get(), &HyperionIManager::settingsChanged, this, &JsonCallbacks::handleSettingsChange);
+		}
 	break;
 	case Subscription::TokenUpdate:
-		connect(AuthManager::getInstance(), &AuthManager::tokenChange, this, &JsonCallbacks::handleTokenChange, Qt::AutoConnection);
+		if (auto auth = AuthManager::getInstance())
+		{
+			connect(auth.data(), &AuthManager::tokenChange, this, &JsonCallbacks::handleTokenChange, Qt::AutoConnection);
+		}
+	break;
+
+		// Instance specific subscriptions
+	case Subscription::AdjustmentUpdate:
+		if (!hyperion.isNull()) {
+			connect(hyperion.get(), &Hyperion::adjustmentChanged, this, &JsonCallbacks::handleAdjustmentChange);
+		}
+	break;
+	case Subscription::ComponentsUpdate:
+	{
+		QSharedPointer<ComponentRegister> const componentRegisterStrong = _componentRegisterWeak.toStrongRef();
+		if (!componentRegisterStrong.isNull()) {
+			connect(componentRegisterStrong.get(), &ComponentRegister::updatedComponentState, this, &JsonCallbacks::handleComponentState);
+		}
+	}
+	break;
+	case Subscription::ImageToLedMappingUpdate:
+		if (!hyperion.isNull()) {
+			connect(hyperion.get(), &Hyperion::imageToLedsMappingChanged, this, &JsonCallbacks::handleImageToLedsMappingChange);
+		}
+	break;
+	case Subscription::ImageUpdate:
+		if (!hyperion.isNull()) {
+			_imageUpdateTimer.start();
+			connect(hyperion.get(),  &Hyperion::currentImage, this, &JsonCallbacks::handleImageUpdate);
+		}
+	break;
+	case Subscription::LedColorsUpdate:
+		if (!hyperion.isNull()) {
+			_ledUpdateTimer.start();
+			connect(hyperion.get(), &Hyperion::rawLedColors, this, &JsonCallbacks::handleLedColorUpdate);
+		}
+	break;
+	case Subscription::LedsUpdate:
+		if (!hyperion.isNull()) {
+			connect(hyperion.get(), &Hyperion::settingsChanged, this, &JsonCallbacks::handleLedsConfigChange);
+		}
+	break;
+	case Subscription::PrioritiesUpdate:
+	{
+		QSharedPointer<PriorityMuxer> const prioMuxerStrong = _prioMuxerWeak.toStrongRef();
+		if (!prioMuxerStrong.isNull()) {
+			connect(prioMuxerStrong.get(), &PriorityMuxer::prioritiesChanged, this, &JsonCallbacks::handlePriorityUpdate);
+		}
+	}
 	break;
 	case Subscription::VideomodeUpdate:
-		connect(_hyperion, &Hyperion::newVideoMode, this, &JsonCallbacks::handleVideoModeChange);
+		if (!hyperion.isNull()) {
+			connect(hyperion.get(), &Hyperion::newVideoMode, this, &JsonCallbacks::handleVideoModeChange);
+		}
 	break;
 
 	default:
@@ -94,7 +190,7 @@ bool JsonCallbacks::subscribe(const Subscription::Type cmd)
 
 bool JsonCallbacks::subscribe(const QString& cmd)
 {
-	JsonApiSubscription subscription = ApiSubscriptionRegister::getSubscriptionInfo(cmd);
+	JsonApiSubscription const subscription = ApiSubscriptionRegister::getSubscriptionInfo(cmd);
 	if (subscription.cmd == Subscription::Unknown)
 	{
 		return false;
@@ -105,9 +201,10 @@ bool JsonCallbacks::subscribe(const QString& cmd)
 QStringList JsonCallbacks::subscribe(const QJsonArray& subscriptions)
 {
 	QJsonArray subsArr;
-	if (subscriptions.contains("all"))
+	if (subscriptions.isEmpty())
 	{
-		for (const auto& entry : getCommands(false))
+		const QStringList commands = getCommands(false);
+		for (const QString& entry : commands)
 		{
 			subsArr.append(entry);
 		}
@@ -118,9 +215,8 @@ QStringList JsonCallbacks::subscribe(const QJsonArray& subscriptions)
 	}
 
 	QStringList invalidSubscriptions;
-	for (auto it = subsArr.begin(); it != subsArr.end(); ++it)
+	for (const QJsonValue& entry : subsArr)
 	{
-		const QJsonValue& entry = *it;
 		if (!subscribe(entry.toString()))
 		{
 			invalidSubscriptions.append(entry.toString());
@@ -131,68 +227,145 @@ QStringList JsonCallbacks::subscribe(const QJsonArray& subscriptions)
 
 bool JsonCallbacks::unsubscribe(const Subscription::Type cmd)
 {
+	// Unsubscribe from a specific event notification.
+	// This method removes the client from the list of subscribers for a given command
+	// and disconnects the corresponding signal to stop receiving updates.
+
+	// Check if the client is actually subscribed to this command
+	if (!_subscribedCommands.contains(cmd))
+	{
+		// If not subscribed, there's nothing to do
+		return true;
+	}
+
+	// Remove the command from the set of subscribed commands
 	_subscribedCommands.remove(cmd);
 
+	// Get a strong reference to the Hyperion instance
+	QSharedPointer<Hyperion> const hyperion = _hyperionWeak.toStrongRef();
+
+	// Disconnect the signal based on the command type
 	switch (cmd) {
-	case Subscription::AdjustmentUpdate:
-		disconnect(_hyperion, &Hyperion::adjustmentChanged, this, &JsonCallbacks::handleAdjustmentChange);
-	break;
-	case Subscription::ComponentsUpdate:
-		disconnect(_componentRegister, &ComponentRegister::updatedComponentState, this, &JsonCallbacks::handleComponentState);
-	break;
-#if defined(ENABLE_EFFECTENGINE)
+		// Global subscriptions (not tied to a specific Hyperion instance)
 	case Subscription::EffectsUpdate:
-		disconnect(_hyperion, &Hyperion::effectListUpdated, this, &JsonCallbacks::handleEffectListChange);
-	break;
+#if defined(ENABLE_EFFECTENGINE)
+		// Disconnect from the effect list change signal
+		if (auto fh = EffectFileHandler::getInstance())
+		{
+			disconnect(fh.data(), &EffectFileHandler::effectListChanged, this, &JsonCallbacks::handleEffectListChange);
+		}
 #endif
+		break;
+
 	case Subscription::EventUpdate:
+		// Disconnect from the event signal
 		disconnect(EventHandler::getInstance().data(), &EventHandler::signalEvent, this, &JsonCallbacks::handleEventUpdate);
-	break;
-	case Subscription::ImageToLedMappingUpdate:
-		disconnect(_hyperion, &Hyperion::imageToLedsMappingChanged, this, &JsonCallbacks::handleImageToLedsMappingChange);
-	break;
-	case Subscription::ImageUpdate:
-		disconnect(_hyperion, &Hyperion::currentImage, this, &JsonCallbacks::handleImageUpdate);
-	break;
+		break;
 	case Subscription::InstanceUpdate:
-		disconnect(HyperionIManager::getInstance(), &HyperionIManager::change, this, &JsonCallbacks::handleInstanceChange);
-	break;
-	case Subscription::LedColorsUpdate:
-		disconnect(_hyperion, &Hyperion::rawLedColors, this, &JsonCallbacks::handleLedColorUpdate);
-	break;
-	case Subscription::LedsUpdate:
-		disconnect(_hyperion, &Hyperion::settingsChanged, this, &JsonCallbacks::handleLedsConfigChange);
-	break;
+		// Disconnect from the instance change signal
+		if (auto mgr = _instanceManagerWeak.toStrongRef())
+		{
+			disconnect(mgr.get(), &HyperionIManager::change, this, &JsonCallbacks::handleInstanceChange);
+		}
+		break;
 	case Subscription::LogMsgUpdate:
+		// Disconnect from the log message signal
 		disconnect(LoggerManager::getInstance().data(), &LoggerManager::newLogMessage, this, &JsonCallbacks::handleLogMessageUpdate);
 		if (_islogMsgStreamingActive)
 		{
 			_islogMsgStreamingActive = false;
 			Debug(_log, "log streaming deactivated for client  %s", _peerAddress.toStdString().c_str());
 		}
-	break;
-	case Subscription::PrioritiesUpdate:
-		disconnect(_prioMuxer, &PriorityMuxer::prioritiesChanged, this, &JsonCallbacks::handlePriorityUpdate);
-	break;
+		break;
 	case Subscription::SettingsUpdate:
-		disconnect(_hyperion, &Hyperion::settingsChanged, this, &JsonCallbacks::handleSettingsChange);
-	break;
+		// Disconnect from the settings change signal
+		if (auto mgr = _instanceManagerWeak.toStrongRef())
+		{
+			disconnect(mgr.get(), &HyperionIManager::settingsChanged, this, &JsonCallbacks::handleSettingsChange);
+		}
+		break;
 	case Subscription::TokenUpdate:
-		disconnect(AuthManager::getInstance(), &AuthManager::tokenChange, this, &JsonCallbacks::handleTokenChange);
-	break;
-	case Subscription::VideomodeUpdate:
-		disconnect(_hyperion, &Hyperion::newVideoMode, this, &JsonCallbacks::handleVideoModeChange);
+		// Disconnect from the token change signal
+		if (auto auth = AuthManager::getInstance())
+		{
+			disconnect(auth.data(), &AuthManager::tokenChange, this, &JsonCallbacks::handleTokenChange);
+		}
+		break;
+
+		// Instance-specific subscriptions
+	case Subscription::AdjustmentUpdate:
+		// Disconnect from the adjustment change signal for the current Hyperion instance
+		if (!hyperion.isNull()) {
+			disconnect(hyperion.get(), &Hyperion::adjustmentChanged, this, &JsonCallbacks::handleAdjustmentChange);
+		}
+		break;
+	case Subscription::ComponentsUpdate:
+	{
+		// Disconnect from the component state update signal
+		QSharedPointer<ComponentRegister> const componentRegisterStrong = _componentRegisterWeak.toStrongRef();
+		if (!componentRegisterStrong.isNull()) {
+			disconnect(componentRegisterStrong.get(), &ComponentRegister::updatedComponentState, this, &JsonCallbacks::handleComponentState);
+		}
+	}
 	break;
 
-	default:
-	return false;
+	case Subscription::ImageToLedMappingUpdate:
+		// Disconnect from the image to LED mapping change signal
+		if (!hyperion.isNull()) {
+			disconnect(hyperion.get(), &Hyperion::imageToLedsMappingChanged, this, &JsonCallbacks::handleImageToLedsMappingChange);
+		}
+		break;
+	case Subscription::ImageUpdate:
+		// Invalidate the timer and reset the last update time for image updates
+		_imageUpdateTimer.invalidate();
+		_lastImageUpdateTime = 0;
+		// Disconnect from the current image signal
+		if (!hyperion.isNull()) {
+			disconnect(hyperion.get(), &Hyperion::currentImage, this, &JsonCallbacks::handleImageUpdate);
+		}
+		break;
+	case Subscription::LedColorsUpdate:
+		// Invalidate the timer and reset the last update time for LED color updates
+		if (!hyperion.isNull()) {
+			_ledUpdateTimer.invalidate();
+			_lastLedUpdateTime = 0;
+			// Disconnect from the raw LED colors signal
+			disconnect(hyperion.get(), &Hyperion::rawLedColors, this, &JsonCallbacks::handleLedColorUpdate);
+		}
+		break;
+	case Subscription::LedsUpdate:
+		// Disconnect from the LED configuration change signal
+		if (!hyperion.isNull()) {
+			disconnect(hyperion.get(), &Hyperion::settingsChanged, this, &JsonCallbacks::handleLedsConfigChange);
+		}
+		break;
+	case Subscription::PrioritiesUpdate:
+	{
+		// Disconnect from the priorities change signal
+		QSharedPointer<PriorityMuxer> const prioMuxerStrong = _prioMuxerWeak.toStrongRef();
+		if (!prioMuxerStrong.isNull()) {
+			disconnect(prioMuxerStrong.get(), &PriorityMuxer::prioritiesChanged, this, &JsonCallbacks::handlePriorityUpdate);
+		}
 	}
+	break;
+	case Subscription::VideomodeUpdate:
+		// Disconnect from the video mode change signal
+		if (!hyperion.isNull()) {
+			disconnect(hyperion.get(), &Hyperion::newVideoMode, this, &JsonCallbacks::handleVideoModeChange);
+		}
+		break;
+
+	default:
+		// If the command is not recognized, return false
+		return false;
+	}
+	// Return true to indicate that the unsubscription was successful
 	return true;
 }
 
 bool JsonCallbacks::unsubscribe(const QString& cmd)
 {
-	JsonApiSubscription subscription = ApiSubscriptionRegister::getSubscriptionInfo(cmd);
+	JsonApiSubscription const subscription = ApiSubscriptionRegister::getSubscriptionInfo(cmd);
 	if (subscription.cmd == Subscription::Unknown)
 	{
 		return false;
@@ -203,22 +376,17 @@ bool JsonCallbacks::unsubscribe(const QString& cmd)
 QStringList JsonCallbacks::unsubscribe(const QJsonArray& subscriptions)
 {
 	QJsonArray subsArr;
-	if (subscriptions.contains("all"))
+	if (subscriptions.isEmpty())
 	{
-		for (const auto& entry : getCommands(false))
-		{
-			subsArr.append(entry);
-		}
-	}
-	else
-	{
-		subsArr = subscriptions;
+		resetSubscriptions();
+		return {};
 	}
 
+	subsArr = subscriptions;
+
 	QStringList invalidSubscriptions;
-	for (auto it = subsArr.begin(); it != subsArr.end(); ++it)
+	for (const QJsonValue& entry : subsArr)
 	{
-		const QJsonValue& entry = *it;
 		if (!unsubscribe(entry.toString()))
 		{
 			invalidSubscriptions.append(entry.toString());
@@ -236,22 +404,30 @@ void JsonCallbacks::resetSubscriptions()
 	}
 }
 
-void JsonCallbacks::setSubscriptionsTo(Hyperion* hyperion)
+void JsonCallbacks::setSubscriptionsTo(quint8 instanceID)
 {
-	assert(hyperion);
-
-	// get current subs
+	// get current subscriptions
 	const QSet<Subscription::Type> currSubs(_subscribedCommands);
 
 	// stop subs
 	resetSubscriptions();
 
-	// update pointer
-	_hyperion = hyperion;
-	_componentRegister = _hyperion->getComponentRegister();
-	_prioMuxer = _hyperion->getMuxerInstance();
+	_instanceID = instanceID;
 
-	// re-apply subs
+	// update pointer
+	QSharedPointer<Hyperion> hyperion;
+	if (auto mgr = _instanceManagerWeak.toStrongRef())
+	{
+		hyperion = mgr->getHyperionInstance(instanceID);
+	}
+	if (!hyperion.isNull() && hyperion != _hyperionWeak)
+	{
+		_hyperionWeak = hyperion;
+		_componentRegisterWeak = hyperion->getComponentRegister();
+		_prioMuxerWeak = hyperion->getMuxerInstance();
+	}
+
+	// re-apply subscriptions
 	for(const auto & entry : currSubs)
 	{
 		subscribe(entry);
@@ -261,7 +437,7 @@ void JsonCallbacks::setSubscriptionsTo(Hyperion* hyperion)
 QStringList JsonCallbacks::getCommands(bool fullList) const
 {
 	QStringList commands;
-	for (JsonApiSubscription subscription : ApiSubscriptionRegister::getSubscriptionLookup())
+	for (JsonApiSubscription const subscription : ApiSubscriptionRegister::getSubscriptionLookup())
 	{
 		if (fullList || subscription.isAll)
 		{
@@ -274,7 +450,7 @@ QStringList JsonCallbacks::getCommands(bool fullList) const
 QStringList JsonCallbacks::getSubscribedCommands() const
 {
 	QStringList commands;
-	for (Subscription::Type cmd : _subscribedCommands)
+	for (Subscription::Type const cmd : _subscribedCommands)
 	{
 		commands << Subscription::toString(cmd);
 	}
@@ -283,21 +459,46 @@ QStringList JsonCallbacks::getSubscribedCommands() const
 
 void JsonCallbacks::doCallback(Subscription::Type cmd, const QVariant& data)
 {
+	if (data.userType() == QMetaType::QJsonArray)
+	{
+		doCallback(cmd, data.toJsonArray());
+	}
+	else
+	{
+		doCallback(cmd, data.toJsonObject());
+	}
+}
+
+void JsonCallbacks::doCallback(Subscription::Type cmd, const QJsonArray& data)
+{
 	QJsonObject obj;
 	obj["command"] = Subscription::toString(cmd);
 
-	if (Subscription::isInstanceSpecific(cmd))
+	if (Subscription::isInstanceSpecific(cmd) && _instanceID != NO_INSTANCE_ID)
 	{
-		obj["instance"] = _hyperion->getInstanceIndex();
+		obj.insert("instance", _instanceID);
 	}
+	obj.insert("data", data);
 
-	if (data.userType() == QMetaType::QJsonArray) {
-		obj["data"] = data.toJsonArray();
-	} else {
-		obj["data"] = data.toJsonObject();
+	qCDebug(api_callback_msg).noquote() << "Emitting callback msg" << JsonUtils::toCompact(obj);
+
+	emit callbackReady(obj);
+}
+
+void JsonCallbacks::doCallback(Subscription::Type cmd, const QJsonObject& data)
+{
+	QJsonObject obj;
+	obj["command"] = Subscription::toString(cmd);
+
+	if (Subscription::isInstanceSpecific(cmd) && _instanceID != NO_INSTANCE_ID)
+	{
+		obj.insert("instance", _instanceID);
 	}
+	obj.insert("data", data);
 
-	emit newCallback(obj);
+	qCDebug(api_callback_msg).noquote() << "Emitting callback msg" << JsonUtils::toCompact(obj);
+
+	emit callbackReady(obj);
 }
 
 void JsonCallbacks::handleComponentState(hyperion::Components comp, bool state)
@@ -306,16 +507,21 @@ void JsonCallbacks::handleComponentState(hyperion::Components comp, bool state)
 	data["name"] = componentToIdString(comp);
 	data["enabled"] = state;
 
-	doCallback(Subscription::ComponentsUpdate, QVariant(data));
+	doCallback(Subscription::ComponentsUpdate, data);
 }
 
 void JsonCallbacks::handlePriorityUpdate(int currentPriority, const PriorityMuxer::InputsMap& activeInputs)
 {
 	QJsonObject data;
 	data["priorities"] = JsonInfo::getPrioritiestInfo(currentPriority, activeInputs);
-	data["priorities_autoselect"] = _hyperion->sourceAutoSelectEnabled();
+	bool isAutoSelectEnabled = false;
+	if (auto hyperion = _hyperionWeak.toStrongRef())
+	{
+		isAutoSelectEnabled = hyperion->sourceAutoSelectEnabled();
+	}
+	data["priorities_autoselect"] = isAutoSelectEnabled;
 
-	doCallback(Subscription::PrioritiesUpdate, QVariant(data));
+	doCallback(Subscription::PrioritiesUpdate, data);
 }
 
 void JsonCallbacks::handleImageToLedsMappingChange(int mappingType)
@@ -323,49 +529,49 @@ void JsonCallbacks::handleImageToLedsMappingChange(int mappingType)
 	QJsonObject data;
 	data["imageToLedMappingType"] = ImageProcessor::mappingTypeToStr(mappingType);
 
-	doCallback(Subscription::ImageToLedMappingUpdate, QVariant(data));
+	doCallback(Subscription::ImageToLedMappingUpdate, data);
 }
 
 void JsonCallbacks::handleAdjustmentChange()
 {
-	doCallback(Subscription::AdjustmentUpdate, JsonInfo::getAdjustmentInfo(_hyperion,_log));
+	doCallback(Subscription::AdjustmentUpdate, JsonInfo::getAdjustmentInfo(_hyperionWeak.toStrongRef(), _log));
 }
 
 void JsonCallbacks::handleVideoModeChange(VideoMode mode)
 {
 	QJsonObject data;
 	data["videomode"] = QString(videoMode2String(mode));
-	doCallback(Subscription::VideomodeUpdate, QVariant(data));
+	doCallback(Subscription::VideomodeUpdate, data);
 }
 
 #if defined(ENABLE_EFFECTENGINE)
 void JsonCallbacks::handleEffectListChange()
 {
 	QJsonObject effects;
-	effects["effects"] = JsonInfo::getEffects(_hyperion);
-	doCallback(Subscription::EffectsUpdate, QVariant(effects));
+	effects["effects"] = JsonInfo::getEffects();
+	doCallback(Subscription::EffectsUpdate, effects);
 }
 #endif
 
 void JsonCallbacks::handleSettingsChange(settings::type type, const QJsonDocument& data)
 {
-	QJsonObject dat;
+	QJsonObject obj;
 	if(data.isObject()) {
-		dat[typeToString(type)] = data.object();
+		obj[typeToString(type)] = data.object();
 	} else {
-		dat[typeToString(type)] = data.array();
+		obj[typeToString(type)] = data.array();
 	}
 
-	doCallback(Subscription::SettingsUpdate, QVariant(dat));
+	doCallback(Subscription::SettingsUpdate, obj);
 }
 
 void JsonCallbacks::handleLedsConfigChange(settings::type type, const QJsonDocument& data)
 {
 	if(type == settings::LEDS)
 	{
-		QJsonObject dat;
-		dat[typeToString(type)] = data.array();
-		doCallback(Subscription::LedsUpdate, QVariant(dat));
+		QJsonObject obj;
+		obj[typeToString(type)] = data.array();
+		doCallback(Subscription::LedsUpdate, obj);
 	}
 }
 
@@ -385,35 +591,126 @@ void JsonCallbacks::handleTokenChange(const QVector<AuthManager::AuthDefinition>
 		sub["last_use"] = entry.lastUse;
 		arr.push_back(sub);
 	}
-	doCallback(Subscription::TokenUpdate, QVariant(arr));
+	doCallback(Subscription::TokenUpdate, arr);
 }
 
-void JsonCallbacks::handleLedColorUpdate(const std::vector<ColorRgb> &ledColors)
+void JsonCallbacks::handleLedColorUpdate(const QVector<ColorRgb> &ledColors)
 {
-	QJsonObject result;
-	QJsonArray leds;
-
-	for (const auto &color : ledColors)
+	qCDebug(api_callback_leds) << "Handle LED color update for" << ledColors.size() << "LEDs";
+	// Take the LED update into a shared buffer and return quickly
 	{
-		leds << QJsonValue(color.red) << QJsonValue(color.green) << QJsonValue(color.blue);
+		QMutexLocker locker(&_ledColorsBufferMutex);
+		_ledColorsUpdateBuffer = ledColors;
 	}
-	result["leds"] = leds;
 
-	doCallback(Subscription::LedColorsUpdate, QVariant(result));
+	// If a frame processing is NOT already scheduled, schedule one.
+	if (!_ledColorsUpdatePending.exchange(true))
+	{
+		QTimer::singleShot(0, this, &JsonCallbacks::processLedUpdate);
+	}
+
+	return; // Return immediately
 }
 
-void JsonCallbacks::handleImageUpdate(const Image<ColorRgb> &image)
+void JsonCallbacks::processLedUpdate()
 {
-	QImage jpgImage(reinterpret_cast<const uchar*>(image.memptr()), image.width(), image.height(), qsizetype(3) * image.width(), QImage::Format_RGB888);
-	QByteArray byteArray;
-	QBuffer buffer(&byteArray);
-	buffer.open(QIODevice::WriteOnly);
-	jpgImage.save(&buffer, "jpg");
+	qCDebug(api_callback_leds) << "Publish LED color update";
+	QVector<ColorRgb> ledColorsToProcess;
+	{
+		QMutexLocker locker(&_ledColorsBufferMutex);
+		ledColorsToProcess = _ledColorsUpdateBuffer;
+	}
 
-	QJsonObject result;
-	result["image"] = "data:image/jpg;base64," + QString(byteArray.toBase64());
+	qint64 const elapsedLedUpdateTime = _ledUpdateTimer.elapsed();
+	qint64 const elapsedTimeMs = elapsedLedUpdateTime - _lastLedUpdateTime;
+	if (_lastLedUpdateTime == 0 || elapsedTimeMs >= MAX_LED_DEVICE_DATA_EMISSION_INTERVAL.count())
+	{
+		QJsonObject result;
+		QJsonArray leds;
 
-	doCallback(Subscription::ImageUpdate, QVariant(result));
+		// Avoid copying by appending RGB values directly
+		for (const auto& color : ledColorsToProcess)
+		{
+			leds.append(QJsonValue(color.red));
+			leds.append(QJsonValue(color.green));
+			leds.append(QJsonValue(color.blue));
+		}
+		result["leds"] = leds;
+
+		doCallback(Subscription::LedColorsUpdate, result);
+		_lastLedUpdateTime = elapsedLedUpdateTime;
+		qCDebug(api_callback_leds) << "Published LED color update";		
+	}
+	else
+	{
+		// It's useful to know when we are skipping, but this can be very noisy.
+		qCDebug(api_callback_leds) << "Skipping LED color update as last update was only" << elapsedTimeMs << "ms ago";
+	}
+	_ledColorsUpdatePending.store(false);
+}
+
+void JsonCallbacks::handleImageUpdate(const Image<ColorRgb>& image)
+{
+	qCDebug(api_callback_image) << "Handle image update for image [" << image.id() << "]";
+
+	// Take the image update into a shared buffer and return quickly
+	{
+		QMutexLocker locker(&_imageBufferMutex);
+		_imageUpdateBuffer = image;
+	}
+
+	// If a frame processing is NOT already scheduled, schedule one.
+	if (!_imageUpdatePending.exchange(true))
+	{
+		QTimer::singleShot(0, this, &JsonCallbacks::processImageUpdate);
+	}
+
+	return; // Return immediately
+}
+
+void JsonCallbacks::processImageUpdate()
+{
+	Image<ColorRgb> imageToProcess;
+	{
+		QMutexLocker locker(&_imageBufferMutex);
+		imageToProcess = _imageUpdateBuffer;
+	}
+
+	qCDebug(api_callback_image) << "Publish image update for image [" << imageToProcess.id() << "]";
+
+	qint64 const elapsedImageUpdateTime = _imageUpdateTimer.elapsed();
+	qint64 const elapsedTimeMs = elapsedImageUpdateTime - _lastImageUpdateTime;
+	if ( _lastImageUpdateTime == 0 || elapsedTimeMs >= MAX_IMAGE_EMISSION_INTERVAL.count())
+	{
+		QImage jpgImage = std::as_const(imageToProcess).toQImage();
+		if (_isImageSizeLimited && jpgImage.width() > MAX_CALLBACK_IMAGE_WIDTH)
+		{
+			jpgImage = jpgImage.scaledToWidth(MAX_CALLBACK_IMAGE_WIDTH, Qt::FastTransformation);
+		}
+
+		QByteArray byteArray;
+		QBuffer buffer(&byteArray);
+		buffer.open(QIODevice::WriteOnly);
+
+		if (!jpgImage.save(&buffer, "JPG"))
+		{
+			qWarning() << "[processImageUpdate] Failed to convert image to JPG format.";
+			return;
+		}
+		buffer.close();
+
+		QJsonObject result;
+		result["image"] = QStringLiteral("data:image/jpg;base64,") + QString::fromLatin1(byteArray.toBase64());
+
+		doCallback(Subscription::ImageUpdate, result);
+		_lastImageUpdateTime = elapsedImageUpdateTime;
+		qCDebug(api_callback_image) << "Published image update for image [" << imageToProcess.id() << "]";
+	}
+	else
+	{
+		qCDebug(api_callback_image) << "Skipping image [" << imageToProcess.id() << "] update as last update was only" << elapsedTimeMs << "ms ago";
+	}
+	_imageUpdatePending.store(false);
 }
 
 void JsonCallbacks::handleLogMessageUpdate(const Logger::T_LOG_MESSAGE &msg)
@@ -445,7 +742,7 @@ void JsonCallbacks::handleLogMessageUpdate(const Logger::T_LOG_MESSAGE &msg)
 	}
 	result.insert("messages", messageArray);
 
-	doCallback(Subscription::LogMsgUpdate, QVariant(result));
+	doCallback(Subscription::LogMsgUpdate, result);
 }
 
 void JsonCallbacks::handleEventUpdate(const Event &event)
@@ -454,6 +751,5 @@ void JsonCallbacks::handleEventUpdate(const Event &event)
 
 	result["event"] = eventToString(event);
 
-	doCallback(Subscription::EventUpdate, QVariant(result));
+	doCallback(Subscription::EventUpdate, result);
 }
-

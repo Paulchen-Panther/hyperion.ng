@@ -23,22 +23,19 @@
 #include <AppKit/AppKit.h>
 #endif
 
+Q_LOGGING_CATEGORY(event_os, "hyperion.event.os");
+
 OsEventHandlerBase::OsEventHandlerBase()
 	: _isSuspendEnabled(false)
 	, _isLockEnabled(false)
 	, _isSuspendOnLock(false)
 	, _isSuspendRegistered(false)
 	, _isLockRegistered(false)
-	, _isService(false)
 {
+	TRACK_SCOPE();
 	qRegisterMetaType<Event>("Event");
 	_log = Logger::getInstance("EVENTS-OS");
 
-	QCoreApplication* app = QCoreApplication::instance();
-	if (qobject_cast<QApplication*>(app) == nullptr)
-	{
-		_isService = true;
-	}
 	QObject::connect(this, &OsEventHandlerBase::signalEvent, EventHandler::getInstance().data(), &EventHandler::handleEvent);
 
 	Debug(_log, "Operating System event handler created");
@@ -46,6 +43,7 @@ OsEventHandlerBase::OsEventHandlerBase()
 
 OsEventHandlerBase::~OsEventHandlerBase()
 {
+	TRACK_SCOPE();
 	quit();
 	QObject::disconnect(this, &OsEventHandlerBase::signalEvent, EventHandler::getInstance().data(), &EventHandler::handleEvent);
 
@@ -62,7 +60,6 @@ void OsEventHandlerBase::handleSettingsUpdate(settings::type type, const QJsonDo
 		const QJsonObject& obj = config.object();
 
 		//Suspend on lock or go into idle mode
-		bool prevIsSuspendOnLock = _isSuspendOnLock;
 		_isSuspendOnLock = obj["suspendOnLockEnable"].toBool(false);
 
 		//Handle OS event related configurations
@@ -77,24 +74,25 @@ void OsEventHandlerBase::handleSettingsUpdate(settings::type type, const QJsonDo
 			unregisterOsEventHandler();
 		}
 
-		if (!_isService)
+		_isLockEnabled = obj["lockEnable"].toBool(true);
+		if (_isLockEnabled || _isSuspendOnLock)
 		{
-			_isLockEnabled = obj["lockEnable"].toBool(true);
-			if (_isLockEnabled || _isSuspendOnLock != prevIsSuspendOnLock)
-			{
-				// Listen to lock/screensaver events received by the OS
-				registerLockHandler();
-			}
-			else
-			{
-				unregisterLockHandler();
-			}
+			// Listen to lock/screensaver events received by the OS
+			registerLockHandler();
 		}
+		else
+		{
+			unregisterLockHandler();
+		}
+
+		qCDebug(event_os) << "isSuspendEnabled:" << _isSuspendEnabled << "isLockEnabled:" << _isLockEnabled << "isSuspendOnLock:" << _isSuspendOnLock;
+		qCDebug(event_os) << "isSuspendRegistered:" << _isSuspendRegistered << "isLockRegistered:" << _isLockRegistered;
 	}
 }
 
 void OsEventHandlerBase::suspend(bool sleep)
 {
+	qCDebug(event_os) << "System suspend state changed. System is now" << (sleep ? "suspended" : "running");
 	if (sleep)
 	{
 		emit signalEvent(Event::Suspend);
@@ -107,8 +105,10 @@ void OsEventHandlerBase::suspend(bool sleep)
 
 void OsEventHandlerBase::lock(bool isLocked)
 {
+	qCDebug(event_os) << "System lock state changed. System is now" << (isLocked ? "locked" : "unlocked");
 	if (isLocked)
 	{
+		emit signalEvent(Event::Lock);
 		if (_isSuspendOnLock)
 		{
 			emit signalEvent(Event::Suspend);
@@ -120,6 +120,7 @@ void OsEventHandlerBase::lock(bool isLocked)
 	}
 	else
 	{
+		emit signalEvent(Event::Unlock);
 		if (_isSuspendOnLock)
 		{
 			emit signalEvent(Event::Resume);
@@ -138,10 +139,96 @@ void OsEventHandlerBase::quit()
 
 #if defined(_WIN32)
 
-OsEventHandlerWindows* OsEventHandlerWindows::getInstance()
+inline void debugSessionNotification(MSG* message)
 {
-	static OsEventHandlerWindows instance;
-	return &instance;
+	DWORD sessionId = static_cast<DWORD>(message->lParam);
+
+	const char* eventName = "UNKNOWN";
+
+	switch (message->wParam)
+	{
+	case WTS_CONSOLE_CONNECT:        eventName = "WTS_CONSOLE_CONNECT"; break;
+	case WTS_CONSOLE_DISCONNECT:     eventName = "WTS_CONSOLE_DISCONNECT"; break;
+	case WTS_REMOTE_CONNECT:         eventName = "WTS_REMOTE_CONNECT"; break;
+	case WTS_REMOTE_DISCONNECT:      eventName = "WTS_REMOTE_DISCONNECT"; break;
+	case WTS_SESSION_LOGON:          eventName = "WTS_SESSION_LOGON"; break;
+	case WTS_SESSION_LOGOFF:         eventName = "WTS_SESSION_LOGOFF"; break;
+	case WTS_SESSION_LOCK:           eventName = "WTS_SESSION_LOCK"; break;
+	case WTS_SESSION_UNLOCK:         eventName = "WTS_SESSION_UNLOCK"; break;
+	case WTS_SESSION_REMOTE_CONTROL: eventName = "WTS_SESSION_REMOTE_CONTROL"; break;
+	case WTS_SESSION_CREATE:         eventName = "WTS_SESSION_CREATE"; break;
+	case WTS_SESSION_TERMINATE:      eventName = "WTS_SESSION_TERMINATE"; break;
+	}
+
+	qCDebug(event_os).noquote()
+		<< "WM_WTSSESSION_CHANGE:"
+		<< eventName
+		<< "(wParam =" << message->wParam << ")"
+		<< "sessionId =" << sessionId;
+}
+
+inline void debugPowerNotification(ULONG Type, PVOID Setting)
+{
+	const char* typeName = "UNKNOWN";
+
+	switch (Type)
+	{
+	case PBT_APMSUSPEND:
+		typeName = "PBT_APMSUSPEND";
+		break;
+
+	case PBT_APMRESUMEAUTOMATIC:
+		typeName = "PBT_APMRESUMEAUTOMATIC";
+		break;
+
+	case PBT_APMRESUMESUSPEND:
+		typeName = "PBT_APMRESUMESUSPEND";
+		break;
+
+	case PBT_APMPOWERSTATUSCHANGE:
+		typeName = "PBT_APMPOWERSTATUSCHANGE";
+		break;
+
+	case PBT_APMBATTERYLOW:
+		typeName = "PBT_APMBATTERYLOW";
+		break;
+
+	case PBT_POWERSETTINGCHANGE:
+		typeName = "PBT_POWERSETTINGCHANGE";
+		break;
+	}
+
+	qCDebug(event_os).noquote()
+		<< "PowerNotification:"
+		<< typeName
+		<< "(Type =" << Qt::hex << Type << Qt::dec << ")";
+
+	// Extra details for power setting changes
+	if (Type == PBT_POWERSETTINGCHANGE && Setting)
+	{
+		const POWERBROADCAST_SETTING* pbs =
+			static_cast<const POWERBROADCAST_SETTING*>(Setting);
+
+		qCDebug(event_os).noquote()
+			<< "  Setting GUID:" << pbs->PowerSetting
+			<< "DataLength:" << pbs->DataLength;
+
+		// Example: monitor on/off
+		if (pbs->PowerSetting == GUID_CONSOLE_DISPLAY_STATE && pbs->DataLength == sizeof(DWORD))
+		{
+			DWORD state = *reinterpret_cast<const DWORD*>(pbs->Data);
+
+			const char* displayState = "UNKNOWN";
+			switch (state)
+			{
+			case 0: displayState = "DISPLAY_OFF"; break;
+			case 1: displayState = "DISPLAY_ON"; break;
+			case 2: displayState = "DISPLAY_DIMMED"; break;
+			}
+
+			qCDebug(event_os) << "  Console display state:" << displayState;
+		}
+	}
 }
 
 OsEventHandlerWindows::OsEventHandlerWindows()
@@ -164,19 +251,23 @@ bool OsEventHandlerWindows::nativeEventFilter(const QByteArray& eventType, void*
 bool OsEventHandlerWindows::nativeEventFilter(const QByteArray& eventType, void* message, long int* /*result*/)
 #endif
 {
-
 	MSG* msg = static_cast<MSG*>(message);
 	switch (msg->message)
 	{
 	case WM_WTSSESSION_CHANGE:
+		if (event_os().isDebugEnabled())
+		{
+			debugSessionNotification(msg);
+		}
+
 		switch (msg->wParam)
 		{
 		case WTS_SESSION_LOCK:
-			emit lock(true);
+			lock(true);
 			return true;
 			break;
 		case WTS_SESSION_UNLOCK:
-			emit lock(false);
+			lock(false);
 			return true;
 			break;
 		}
@@ -199,6 +290,11 @@ void OsEventHandlerWindows::handleSuspendResumeEvent(bool sleep)
 
 ULONG OsEventHandlerWindows::handlePowerNotifications(PVOID Context, ULONG Type, PVOID Setting)
 {
+	if (event_os().isDebugEnabled())
+	{
+		debugPowerNotification(Type, Setting);
+	}
+
 	switch (Type)
 	{
 	case PBT_APMRESUMESUSPEND:
@@ -247,27 +343,37 @@ void OsEventHandlerWindows::unregisterOsEventHandler()
 	}
 }
 
+bool OsEventHandlerWindows::isLockHandlerSupported()
+{
+	// The notification window requires Qt Widgets, i.e. a QApplication (not available in service mode)
+	return qobject_cast<QApplication*>(QCoreApplication::instance()) != nullptr;
+}
+
 bool OsEventHandlerWindows::registerLockHandler()
 {
 	bool isRegistered{ _isLockRegistered };
 	if (!_isLockRegistered)
 	{
-		if (!_isService)
+		if (!isLockHandlerSupported())
+		{
+			Info(_log, "The lock/unlock feature is not supported in non-GUI mode on Windows");
+			return false;
+		}
+
+		if (!_widget)
 		{
 			_widget = new QWidget();
-			if (_widget)
-			{
-				auto handle = reinterpret_cast<HWND> (_widget->winId());
-				if (WTSRegisterSessionNotification(handle, NOTIFY_FOR_THIS_SESSION))
-				{
-					QCoreApplication::instance()->installNativeEventFilter(this);
-					isRegistered = true;
-				}
-				else
-				{
-					Error(_log, "Could not register for lock/unlock events!");
-				}
-			}
+		}
+
+		auto handle = reinterpret_cast<HWND> (_widget->winId());
+		if (WTSRegisterSessionNotification(handle, NOTIFY_FOR_THIS_SESSION))
+		{
+			QCoreApplication::instance()->installNativeEventFilter(this);
+			isRegistered = true;
+		}
+		else
+		{
+			Error(_log, "Could not register for lock/unlock events!");
 		}
 	}
 
@@ -280,27 +386,18 @@ bool OsEventHandlerWindows::registerLockHandler()
 
 void OsEventHandlerWindows::unregisterLockHandler()
 {
-	if (_isLockRegistered)
+	if (_isLockRegistered && _widget)
 	{
-		if (!_isService)
-		{
-			auto handle = reinterpret_cast<HWND> (_widget->winId());
-			QCoreApplication::instance()->removeNativeEventFilter(this);
-			WTSUnRegisterSessionNotification(handle);
-			_isLockRegistered = false;
-		}
+		auto handle = reinterpret_cast<HWND> (_widget->winId());
+		QCoreApplication::instance()->removeNativeEventFilter(this);
+		WTSUnRegisterSessionNotification(handle);
+		_isLockRegistered = false;
 	}
 }
 
 #elif defined(__linux__)
 
 #include <csignal>
-
-OsEventHandlerLinux* OsEventHandlerLinux::getInstance()
-{
-	static OsEventHandlerLinux instance;
-	return &instance;
-}
 
 OsEventHandlerLinux::OsEventHandlerLinux()
 {
@@ -331,7 +428,7 @@ struct dBusSignals
 	QString name;
 };
 
-typedef QMultiMap<QString, dBusSignals> DbusSignalsMap;
+using DbusSignalsMap = QMultiMap<QString, dBusSignals>;
 
 // Constants
 namespace {
@@ -344,6 +441,16 @@ namespace {
 		{"ScreenSaver", {"org.gnome.ScreenSaver","/org/gnome/ScreenSaver","org.gnome.ScreenSaver","ActiveChanged"}},
 	};
 } //End of constants
+
+bool OsEventHandlerLinux::isSuspendHandlerSupported()
+{
+	return QDBusConnection::systemBus().isConnected();
+}
+
+bool OsEventHandlerLinux::isLockHandlerSupported()
+{
+	return QDBusConnection::sessionBus().isConnected();
+}
 
 bool OsEventHandlerLinux::registerOsEventHandler()
 {
@@ -416,36 +523,37 @@ bool OsEventHandlerLinux::registerLockHandler()
 {
 	bool isRegistered{ _isLockRegistered };
 
-	if (!_isLockRegistered)
+	if (_isLockRegistered)
 	{
-		QDBusConnection sessionBus = QDBusConnection::sessionBus();
-		if (!sessionBus.isConnected())
+		return true;
+	}
+
+	QDBusConnection sessionBus = QDBusConnection::sessionBus();
+	if (!sessionBus.isConnected())
+	{
+		Info(_log, "The lock/unlock feature is not supported by your system configuration");
+		_isLockRegistered = false;
+		return false;
+	}
+
+	DbusSignalsMap::const_iterator iter = dbusSignals.find("ScreenSaver");
+	while (iter != dbusSignals.end() && iter.key() == "ScreenSaver") {
+		QString service = iter.value().service;
+		if (sessionBus.connect(service,
+			iter.value().path,
+			iter.value().interface,
+			iter.value().name,
+			this, SLOT(lock(bool))))
 		{
-			Info(_log, "The lock/unlock feature is not supported by your system configuration");
+			Debug(_log, "Registered for lock/unlock events via service: %s", QSTRING_CSTR(service));
+			isRegistered = true;
 		}
 		else
 		{
-			DbusSignalsMap::const_iterator iter = dbusSignals.find("ScreenSaver");
-			while (iter != dbusSignals.end() && iter.key() == "ScreenSaver") {
-				QString service = iter.value().service;
-				if (sessionBus.connect(service,
-					iter.value().path,
-					iter.value().interface,
-					iter.value().name,
-					this, SLOT(lock(bool))))
-				{
-					Debug(_log, "Registered for lock/unlock events via service: %s", QSTRING_CSTR(service));
-					isRegistered = true;
-				}
-				else
-				{
-					Error(_log, "Could not register for lock/unlock events via service: %s", QSTRING_CSTR(service));
-
-				}
-				++iter;
-			}
+			Error(_log, "Could not register for lock/unlock events via service: %s", QSTRING_CSTR(service));
 
 		}
+		++iter;
 	}
 
 	if (isRegistered)
@@ -460,45 +568,68 @@ void OsEventHandlerLinux::unregisterLockHandler()
 {
 	bool isUnregistered{ false };
 
-	if (_isLockRegistered)
+	if (!_isLockRegistered)
 	{
-		QDBusConnection sessionBus = QDBusConnection::sessionBus();
-		if (!sessionBus.isConnected())
+		return;
+	}
+
+	QDBusConnection sessionBus = QDBusConnection::sessionBus();
+	if (!sessionBus.isConnected())
+	{
+		Info(_log, "The lock/unlock feature is not supported by your system configuration");
+		return;
+	}
+
+	DbusSignalsMap::const_iterator iter = dbusSignals.find("ScreenSaver");
+	while (iter != dbusSignals.end() && iter.key() == "ScreenSaver") {
+		QString service = iter.value().service;
+		if (sessionBus.disconnect(service,
+			iter.value().path,
+			iter.value().interface,
+			iter.value().name,
+			this, SLOT(lock(bool))))
 		{
-			Info(_log, "The lock/unlock feature is not supported by your system configuration");
+			Debug(_log, "Unregistered for lock/unlock events via service: %s", QSTRING_CSTR(service));
+			isUnregistered = true;
 		}
 		else
 		{
-			DbusSignalsMap::const_iterator iter = dbusSignals.find("ScreenSaver");
-			while (iter != dbusSignals.end() && iter.key() == "ScreenSaver") {
-				QString service = iter.value().service;
-				if (sessionBus.disconnect(service,
-					iter.value().path,
-					iter.value().interface,
-					iter.value().name,
-					this, SLOT(lock(bool))))
-				{
-					Debug(_log, "Unregistered for lock/unlock events via service: %s", QSTRING_CSTR(service));
-					isUnregistered = true;
-				}
-				else
-				{
-					Error(_log, "Could not unregister for lock/unlock events via service: %s", QSTRING_CSTR(service));
+			Error(_log, "Could not unregister for lock/unlock events via service: %s", QSTRING_CSTR(service));
 
-				}
-				++iter;
-			}
-
-			if (isUnregistered)
-			{
-				_isLockRegistered = false;
-			}
 		}
+		++iter;
 	}
+
+	if (isUnregistered)
+	{
+		_isLockRegistered = false;
+	}
+}
+#else
+bool OsEventHandlerLinux::isSuspendHandlerSupported()
+{
+	return false;
+}
+
+bool OsEventHandlerLinux::isLockHandlerSupported()
+{
+	return false;
 }
 #endif // HYPERION_HAS_DBUS
 
 #elif defined(__APPLE__)
+
+bool OsEventHandlerMacOS::isLockHandlerSupported()
+{
+	// Lock event handling is always available on macOS.
+	return true;
+}
+
+bool OsEventHandlerMacOS::isSuspendHandlerSupported()
+{
+	// Suspend event handling is always available on macOS.
+	return true;
+}
 
 OsEventHandlerMacOS::OsEventHandlerMacOS()
 	: _sleepEventHandler(nullptr)

@@ -37,9 +37,6 @@ public:
 
 	~WebServer () override;
 
-	void start();
-	void stop();
-
 signals:
 	///
 	/// @emits whenever server is started or stopped (to sync with SSDPHandler)
@@ -57,11 +54,19 @@ signals:
 	///
 	void publishService(const QString& serviceType, quint16 servicePort, const QByteArray& serviceName = "");
 
+	///
+	/// @emits when the WebServer has completed its stop/cleanup
+	///
+	void isStopped();
+
 public slots:
 	///
 	/// @brief Init server after thread start
 	///
 	void initServer();
+
+	void start();
+	void stop();
 
 	void onServerStopped      ();
 	void onServerStarted      (quint16 port);
@@ -77,7 +82,7 @@ public slots:
 	///
 	/// @brief Set a new description, if empty the description is NotFound for clients
 	///
-	void setSSDPDescription(const QString & desc);
+	void onSsdpDescriptionUpdated(const QString & desc);
 
 	/// check if server has been inited
 	bool isInited() const { return _inited; }
@@ -87,7 +92,7 @@ public slots:
 private:
 	QJsonDocument        _config;
 	bool				 _useSsl;
-	Logger*              _log;
+	QSharedPointer<Logger>  _log;
 	QString              _baseUrl;
 	quint16              _port;
 	StaticFileServing*   _staticFileServing;

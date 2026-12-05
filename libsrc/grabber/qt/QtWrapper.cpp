@@ -13,19 +13,32 @@ QtWrapper::QtWrapper( int updateRate_Hz,
 
 QtWrapper::QtWrapper(const QJsonDocument& grabberConfig)
 	: QtWrapper(GrabberWrapper::DEFAULT_RATE_HZ,
-				0,
+				grabberConfig["input"].toInt(0),
 				GrabberWrapper::DEFAULT_PIXELDECIMATION,
 				0,0,0,0)
 {
-	this->handleSettingsUpdate(settings::SYSTEMCAPTURE, grabberConfig);
+	if (_grabber.isAvailable(true))
+	{
+		GrabberWrapper::handleSettingsUpdate(settings::SYSTEMCAPTURE, grabberConfig);
+	}
 }
 
-bool QtWrapper::open()
+bool QtWrapper::start()
 {
-	return _grabber.open();
+	if (_grabber.isAvailable())
+	{
+		return GrabberWrapper::start();
+	}
+
+	return false;
 }
 
 void QtWrapper::action()
 {
+	if (!_grabber.isAvailable())
+	{
+		return;
+	}
+
 	transferFrame(_grabber);
 }

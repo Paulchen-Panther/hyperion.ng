@@ -1,4 +1,5 @@
-import hyperion, time, colorsys, random
+import hyperion, time, colorsys
+from random import random
 
 # Get the parameters
 rotationTime = float(hyperion.args.get('rotation-time', 3.0))
@@ -7,6 +8,9 @@ brightness   = float(hyperion.args.get('brightness', 100))/100.0
 saturation   = float(hyperion.args.get('saturation', 100))/100.0
 color        = list(hyperion.args.get('color', (255,255,255)))
 randomColor  = bool(hyperion.args.get('random-color', False))
+
+# Limit update rate
+sleepTime = max(hyperion.lowestUpdateInterval(), sleepTime)
 
 # Check parameters
 rotationTime = max(0.1, rotationTime)
@@ -20,10 +24,10 @@ for i in range(hyperion.ledCount):
 while not hyperion.abort():
 	ledData[:] = bytearray(3*hyperion.ledCount)
 	for i in range(hyperion.ledCount):
-		if random.random() < 0.005:
+		if random() < 0.005: # NOSONAR
 
 			if randomColor:
-				rgb = colorsys.hsv_to_rgb(random.random(), saturation, brightness)
+				rgb = colorsys.hsv_to_rgb(random(), saturation, brightness) # NOSONAR
 				for n in range(3):
 					color[n] = int(rgb[n]*255)
 

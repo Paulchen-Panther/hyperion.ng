@@ -1,23 +1,24 @@
 #include <effectengine/EffectFileHandler.h>
 
-// util
-#include <utils/JsonUtils.h>
+#include <algorithm>
 
-// qt
 #include <QJsonArray>
 #include <QFileInfo>
 #include <QDir>
 #include <QMap>
 #include <QByteArray>
+#include <QString>
 
-EffectFileHandler* EffectFileHandler::efhInstance;
+#include <utils/MemoryTracker.h>
+#include <utils/JsonUtils.h>
+
+QSharedPointer<EffectFileHandler> EffectFileHandler::_instance;
 
 EffectFileHandler::EffectFileHandler(const QString& rootPath, const QJsonDocument& effectConfig, QObject* parent)
 	: QObject(parent)
 	, _log(Logger::getInstance("EFFECTFILES"))
 	, _rootPath(rootPath)
 {
-	EffectFileHandler::efhInstance = this;
 
 	Q_INIT_RESOURCE(EffectEngine);
 
@@ -25,11 +26,39 @@ EffectFileHandler::EffectFileHandler(const QString& rootPath, const QJsonDocumen
 	handleSettingsUpdate(settings::EFFECTS, effectConfig);
 }
 
+void EffectFileHandler::createInstance(const QString& rootPath, const QJsonDocument& effectConfig, QObject* parent)
+{
+	CREATE_INSTANCE_WITH_TRACKING(_instance, EffectFileHandler, parent, rootPath, effectConfig, nullptr);
+}
+
+QSharedPointer<EffectFileHandler> EffectFileHandler::getInstance()
+{
+	return _instance;
+}
+
+bool EffectFileHandler::isValid()
+{
+	return !_instance.isNull();
+}
+
+void EffectFileHandler::destroyInstance()
+{
+	_instance.reset();
+}
+
 void EffectFileHandler::handleSettingsUpdate(settings::type type, const QJsonDocument& config)
 {
 	if (type == settings::EFFECTS)
 	{
 		_effectConfig = config.object();
+
+		QJsonArray effectPathArray = _effectConfig["paths"].toArray();
+		if (effectPathArray.empty())
+		{
+			effectPathArray.append("$ROOT/custom-effects");
+		}
+		_effectConfig["paths"] = effectPathArray;
+
 		// update effects and schemas
 		updateEffects();
 	}
@@ -37,161 +66,158 @@ void EffectFileHandler::handleSettingsUpdate(settings::type type, const QJsonDoc
 
 QString EffectFileHandler::deleteEffect(const QString& effectName)
 {
-	QString resultMsg;
-	std::list<EffectDefinition> effectsDefinition = getEffects();
-	std::list<EffectDefinition>::iterator it = std::find_if(effectsDefinition.begin(), effectsDefinition.end(),
-		[&effectName](const EffectDefinition& effectDefinition) {return effectDefinition.name == effectName; }
-	);
-
-	if (it != effectsDefinition.end())
+	const auto& effectsDefinition = getEffects();
+	auto it = effectsDefinition.cbegin();
+	for (; it != effectsDefinition.cend(); ++it)
 	{
-		QFileInfo effectConfigurationFile(it->file);
-		if (!effectConfigurationFile.absoluteFilePath().startsWith(':'))
-		{
-			if (effectConfigurationFile.exists())
-			{
-				if ((it->script == ":/effects/gif.py") && !it->args.value("file").toString("").isEmpty())
-				{
-					QFileInfo effectImageFile(it->args.value("file").toString());
-					if (effectImageFile.exists())
-					{
-						QFile::remove(effectImageFile.absoluteFilePath());
-					}
-				}
-
-				bool result = QFile::remove(effectConfigurationFile.absoluteFilePath());
-
-				if (result)
-				{
-					updateEffects();
-					resultMsg = "";
-				}
-				else
-				{
-					resultMsg = "Can't delete effect configuration file: " + effectConfigurationFile.absoluteFilePath() + ". Please check permissions";
-				}
-			}
-			else
-			{
-				resultMsg = "Can't find effect configuration file: " + effectConfigurationFile.absoluteFilePath();
-			}
-		}
-		else
-		{
-			resultMsg = "Can't delete internal effect: " + effectName;
-		}
-	}
-	else
-	{
-		resultMsg = "Effect " + effectName + " not found";
+		if (it->name == effectName)
+			break;
 	}
 
-	return resultMsg;
+	if (it == effectsDefinition.cend())
+		return QString("Effect %1 not found").arg(effectName);
+
+	QFileInfo effectConfigurationFile(it->file);
+	if (effectConfigurationFile.absoluteFilePath().startsWith(':'))
+		return QString("Can't delete internal effect: %1").arg(effectName);
+
+	return removeEffectFiles(*it, effectConfigurationFile);
+}
+
+QString EffectFileHandler::removeEffectFiles(const EffectDefinition& effect, const QFileInfo& effectConfigurationFile)
+{
+	if (!effectConfigurationFile.exists())
+		return QString("Can't find effect configuration file: %1").arg(effectConfigurationFile.absoluteFilePath());
+
+	if ((effect.script == ":/effects/gif.py") && !effect.args.value("file").toString("").isEmpty())
+	{
+		QFileInfo effectImageFile(effect.args.value("file").toString());
+		if (effectImageFile.exists())
+		{
+			QFile::remove(effectImageFile.absoluteFilePath());
+		}
+	}
+
+	if (!QFile::remove(effectConfigurationFile.absoluteFilePath()))
+	{
+		return QString("Can't delete effect configuration file: %1. Please check permissions").arg(effectConfigurationFile.absoluteFilePath());
+	}
+
+	updateEffects();
+	return "";
 }
 
 QString EffectFileHandler::saveEffect(const QJsonObject& message)
 {
-	QString resultMsg;
-	if (!message["args"].toObject().isEmpty())
+	if (message["args"].toObject().isEmpty())
+		return "Missing or empty Object 'args'";
+
+	const QString scriptName = message["script"].toString();
+	const auto& effectsSchemas = getEffectSchemas();
+	auto it = effectsSchemas.cbegin();
+	for (; it != effectsSchemas.cend(); ++it)
 	{
-		QString scriptName = message["script"].toString();
+		if (it->pyFile == scriptName)
+			break;
+	}
 
-		std::list<EffectSchema> effectsSchemas = getEffectSchemas();
-		std::list<EffectSchema>::iterator it = std::find_if(effectsSchemas.begin(), effectsSchemas.end(),
-			[&scriptName](const EffectSchema& schema) {return schema.pyFile == scriptName; }
-		);
+	if (it == effectsSchemas.cend())
+		return QString("Missing schema file for Python script %1").arg(message["script"].toString());
 
-		if (it != effectsSchemas.end())
-		{
-			if (!JsonUtils::validate("EffectFileHandler", message["args"].toObject(), it->schemaFile, _log).first)
-			{
-				return "Error during arg validation against schema, please consult the Hyperion Log";
-			}
+	if (!JsonUtils::validate("EffectFileHandler", message["args"], it->schemaFile, _log).first)
+		return "Error during arg validation against schema, please consult the Hyperion Log";
 
-			QJsonObject effectJson;
-			QJsonArray effectArray;
-			effectArray = _effectConfig["paths"].toArray();
+	const QJsonArray effectArray = _effectConfig["paths"].toArray();
+	if (effectArray.empty())
+		return "Cannot save new effect. Effect path is empty";
 
-			if (!effectArray.empty())
-			{
-				QString effectName = message["name"].toString();
-				if (effectName.trimmed().isEmpty() || effectName.trimmed().startsWith(":"))
-				{
-					return "Can't save new effect. Effect name is empty or begins with a dot.";
-				}
+	const QString effectName = message["name"].toString();
+	if (effectName.trimmed().isEmpty() || effectName.trimmed().startsWith(":"))
+		return "Cannot save new effect. Effect name is empty or begins with a colon (internal-effect prefix).";
 
-				effectJson["name"] = effectName;
-				effectJson["script"] = message["script"].toString();
-				effectJson["args"] = message["args"].toObject();
+	QJsonObject effectJson;
+	effectJson["name"]   = effectName;
+	effectJson["script"] = scriptName;
+	effectJson["args"]   = message["args"].toObject();
 
-				std::list<EffectDefinition> availableEffects = getEffects();
-				std::list<EffectDefinition>::iterator iter = std::find_if(availableEffects.begin(), availableEffects.end(),
-					[&effectName](const EffectDefinition& effectDefinition) {return effectDefinition.name == effectName; }
-				);
+	const QString resultMsg = resolveEffectFilePath(message, effectName, effectArray, effectJson);
+	if (!resultMsg.isEmpty())
+		return resultMsg;
 
-				QFileInfo newFileName;
-				if (iter != availableEffects.end())
-				{
-					newFileName.setFile(iter->file);
-					if (newFileName.absoluteFilePath().startsWith(':'))
-					{
-						return "The effect name '" + effectName + "' is assigned to an internal effect. Please rename your effect.";
-					}
-				}
-				else
-				{
-					QString f = effectArray[0].toString().replace("$ROOT", _rootPath) + '/' + effectName.replace(QString(" "), QString("")) + QString(".json");
-					newFileName.setFile(f);
-				}
+	Info(_log, "Reload effect list");
+	updateEffects();
+	return "";
+}
 
-				if (!message["imageData"].toString("").isEmpty() && !message["args"].toObject().value("file").toString("").isEmpty())
-				{
-					QJsonObject args = message["args"].toObject();
-					QString imageFilePath = effectArray[0].toString().replace("$ROOT", _rootPath) + '/' + args.value("file").toString();
+QString EffectFileHandler::resolveEffectFilePath(const QJsonObject& message, const QString& effectName, const QJsonArray& effectArray, QJsonObject& effectJson)
+{
+	QList<EffectDefinition> availableEffects = getEffects();
+	auto iter = std::find_if(availableEffects.cbegin(), availableEffects.cend(),
+		[&effectName](const EffectDefinition& effectDefinition) { return effectDefinition.name == effectName; }
+	);
 
-					QFileInfo imageFileName(imageFilePath);
-					if (!FileUtils::writeFile(imageFileName.absoluteFilePath(), QByteArray::fromBase64(message["imageData"].toString("").toUtf8()), _log))
-					{
-						return "Error while saving image file '" + message["args"].toObject().value("file").toString() + ", please check the Hyperion Log";
-					}
-
-					//Update json with image file location
-					args["file"] = imageFilePath;
-					effectJson["args"] = args;
-				}
-
-				if (message["args"].toObject().value("imageSource").toString("") == "url" || message["args"].toObject().value("imageSource").toString("") == "file")
-				{
-					QJsonObject args = message["args"].toObject();
-					args.remove(args.value("imageSource").toString("") == "url" ? "file" : "url");
-					effectJson["args"] = args;
-				}
-
-				if (!JsonUtils::write(newFileName.absoluteFilePath(), effectJson, _log))
-				{
-					return "Error while saving effect, please check the Hyperion Log";
-				}
-
-				Info(_log, "Reload effect list");
-				updateEffects();
-				resultMsg = "";
-			}
-			else
-			{
-				resultMsg = "Can't save new effect. Effect path empty";
-			}
-		}
-		else
-		{
-			resultMsg = "Missing schema file for Python script " + message["script"].toString();
-		}
+	QFileInfo newFileName;
+	if (iter != availableEffects.cend())
+	{
+		newFileName.setFile(iter->file);
+		if (newFileName.absoluteFilePath().startsWith(':'))
+			return QString("The effect name '%1' is assigned to an internal effect. Please rename your effect.").arg(effectName);
 	}
 	else
 	{
-		resultMsg = "Missing or empty Object 'args'";
+		const QString sanitizedName = QString(effectName).replace(QString(" "), QString(""));
+		if (sanitizedName.contains('/') || sanitizedName.contains('\\') || sanitizedName.contains(".."))
+			return QString("The effect name '%1' contains invalid characters.").arg(effectName);
+		const QString f = effectArray[0].toString().replace("$ROOT", _rootPath) + '/' + sanitizedName + QString(".json");
+		newFileName.setFile(f);
 	}
 
-	return resultMsg;
+	const QString imgResult = saveEffectImage(message, effectArray, effectJson);
+	if (!imgResult.isEmpty())
+		return imgResult;
+
+	cleanImageSource(message, effectJson);
+
+	if (!JsonUtils::write(newFileName.absoluteFilePath(), effectJson, _log))
+		return "Error while saving effect, please check the Hyperion Log";
+
+	return "";
+}
+
+QString EffectFileHandler::saveEffectImage(const QJsonObject& message, const QJsonArray& effectArray, QJsonObject& effectJson)
+{
+	if (message["imageData"].toString("").isEmpty() || message["args"].toObject().value("file").toString("").isEmpty())
+		return "";
+
+	QJsonObject args = message["args"].toObject();
+	const QString requestedFile = args.value("file").toString();
+	if (requestedFile.contains('/') || requestedFile.contains('\\') || requestedFile.contains(".."))
+		return QString("Invalid image file path '%1'.").arg(requestedFile);
+
+	const QDir effectsDir(effectArray[0].toString().replace("$ROOT", _rootPath));
+	const QString effectsDirAbs = QDir::cleanPath(effectsDir.absolutePath());
+	const QString imageFilePath = QDir::cleanPath(effectsDir.absoluteFilePath(requestedFile));
+	if (!imageFilePath.startsWith(effectsDirAbs + QDir::separator()))
+		return QString("Invalid image file path '%1'.").arg(requestedFile);
+
+	if (!FileUtils::writeFile(imageFilePath, QByteArray::fromBase64(message["imageData"].toString("").toUtf8()), _log))
+		return QString("Error while saving image file '%1', please check the Hyperion Log").arg(requestedFile);
+
+	args["file"] = imageFilePath;
+	effectJson["args"] = args;
+	return "";
+}
+
+void EffectFileHandler::cleanImageSource(const QJsonObject& message, QJsonObject& effectJson) const
+{
+	const QString imageSource = message["args"].toObject().value("imageSource").toString("");
+	qCDebug(effect) << "Image source:" << imageSource;
+	if (imageSource != "url" && imageSource != "file")
+		return;
+
+	QJsonObject args = message["args"].toObject();
+	args.remove(imageSource == "url" ? "file" : "url");
+	effectJson["args"] = args;
 }
 
 void EffectFileHandler::updateEffects()
@@ -230,55 +256,14 @@ void EffectFileHandler::updateEffects()
 		if (!directory.exists())
 		{
 			if (directory.mkpath(path))
-			{
 				Info(_log, "New Effect path \"%s\" created successfully", QSTRING_CSTR(path));
-			}
 			else
-			{
 				Warning(_log, "Failed to create Effect path \"%s\", please check permissions", QSTRING_CSTR(path));
-			}
 		}
 		else
 		{
-			int efxCount = 0;
-			const QStringList filenames = directory.entryList(QStringList() << "*.json", QDir::Files, QDir::Name | QDir::IgnoreCase);
-			for (const QString& filename : filenames)
-			{
-				EffectDefinition def;
-				if (loadEffectDefinition(path, filename, def))
-				{
-					InfoIf(availableEffects.find(def.name) != availableEffects.end(), _log,
-						"effect overload effect '%s' is now taken from '%s'", QSTRING_CSTR(def.name), QSTRING_CSTR(path));
-
-					if (disableList.contains(def.name))
-					{
-						Info(_log, "effect '%s' not loaded, because it is disabled in hyperion config", QSTRING_CSTR(def.name));
-					}
-					else
-					{
-						availableEffects[def.name] = def;
-						efxCount++;
-					}
-				}
-			}
-			Info(_log, "%d effects loaded from directory %s", efxCount, QSTRING_CSTR(path));
-
-			// collect effect schemas
-			efxCount = 0;
-
-			QString schemaPath = path + "schema" + '/';
-			directory.setPath(schemaPath);
-			const QStringList schemaFileNames = directory.entryList(QStringList() << "*.json", QDir::Files, QDir::Name | QDir::IgnoreCase);
-			for (const QString& schemaFileName : schemaFileNames)
-			{
-				EffectSchema pyEffect;
-				if (loadEffectSchema(path, directory.filePath(schemaFileName), pyEffect))
-				{
-					_effectSchemas.push_back(pyEffect);
-					efxCount++;
-				}
-			}
-			InfoIf(efxCount > 0, _log, "%d effect schemas loaded from directory %s", efxCount, QSTRING_CSTR(schemaPath));
+			loadEffectsFromDirectory(path, directory, disableList, availableEffects);
+			loadSchemasFromDirectory(path, directory);
 		}
 	}
 
@@ -290,6 +275,50 @@ void EffectFileHandler::updateEffects()
 	ErrorIf(_availableEffects.empty(), _log, "no effects found, check your effect directories");
 
 	emit effectListChanged();
+}
+
+void EffectFileHandler::loadEffectsFromDirectory(const QString& path, const QDir& directory, const QStringList& disableList, QMap<QString, EffectDefinition>& availableEffects)
+{
+	int efxCount = 0;
+	const QStringList filenames = directory.entryList(QStringList() << "*.json", QDir::Files, QDir::Name | QDir::IgnoreCase);
+	for (const QString& filename : filenames)
+	{
+		EffectDefinition def;
+		if (!loadEffectDefinition(path, filename, def))
+			continue;
+
+		InfoIf(availableEffects.find(def.name) != availableEffects.end(), _log,
+			"effect overload effect '%s' is now taken from '%s'", QSTRING_CSTR(def.name), QSTRING_CSTR(path));
+
+		if (disableList.contains(def.name))
+		{
+			Info(_log, "effect '%s' not loaded, because it is disabled in hyperion config", QSTRING_CSTR(def.name));
+		}
+		else
+		{
+			availableEffects[def.name] = def;
+			efxCount++;
+		}
+	}
+	Info(_log, "%d effects loaded from directory %s", efxCount, QSTRING_CSTR(path));
+}
+
+void EffectFileHandler::loadSchemasFromDirectory(const QString& path, QDir& directory)
+{
+	int efxCount = 0;
+	const QString schemaPath = path + "schema" + '/';
+	directory.setPath(schemaPath);
+	const QStringList schemaFileNames = directory.entryList(QStringList() << "*.json", QDir::Files, QDir::Name | QDir::IgnoreCase);
+	for (const QString& schemaFileName : schemaFileNames)
+	{
+		EffectSchema pyEffect;
+		if (loadEffectSchema(path, directory.filePath(schemaFileName), pyEffect))
+		{
+			_effectSchemas.push_back(pyEffect);
+			efxCount++;
+		}
+	}
+	InfoIf(efxCount > 0, _log, "%d effect schemas loaded from directory %s", efxCount, QSTRING_CSTR(schemaPath));
 }
 
 bool EffectFileHandler::loadEffectDefinition(const QString& path, const QString& effectConfigFile, EffectDefinition& effectDefinition)

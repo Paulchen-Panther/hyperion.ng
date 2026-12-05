@@ -7,6 +7,7 @@
 #include <QStringList>
 #include <QMultiMap>
 #include <QScopedPointer>
+#include <QLoggingCategory>
 
 #include <utils/Logger.h>
 #include <utils/Components.h>
@@ -18,6 +19,7 @@
 #include <utils/VideoStandard.h>
 
 #include <grabber/GrabberType.h>
+#include <grabber/GrabberTrace.h>
 
 #include <events/EventEnum.h>
 
@@ -70,19 +72,22 @@ public:
 	virtual void tryStart();
 
 	///
-	/// Stop grabber
+	/// Stop the grabber
 	///
 	virtual void stop();
+
+	///
+	/// Restart the grabber
+	///
+	bool restart();
 
 	///
 	/// Check if grabber is active
 	///
 	virtual bool isActive() const;
 
-	virtual bool isAvailable() { return _isAvailable; }
-
-
-	QString getName() { return _grabberName; }
+	QString getName() const { return _grabberName; }
+	Grabber* getGrabber() const { return _ggrabber; }
 
 	///
 	/// @brief Get active grabber name
@@ -93,23 +98,37 @@ public:
 	virtual QStringList getActive(int inst, GrabberTypeFilter type = GrabberTypeFilter::ALL) const;
 
 	bool getSysGrabberState() const { return GLOBAL_GRABBER_SYS_ENABLE; }
-	void setSysGrabberState(bool sysGrabberState){ GLOBAL_GRABBER_SYS_ENABLE = sysGrabberState; }
+	void setSysGrabberState(bool sysGrabberState) const { GLOBAL_GRABBER_SYS_ENABLE = sysGrabberState; }
 	bool getV4lGrabberState() const { return GLOBAL_GRABBER_V4L_ENABLE; }
-	void setV4lGrabberState(bool v4lGrabberState){ GLOBAL_GRABBER_V4L_ENABLE = v4lGrabberState; }
+	void setV4lGrabberState(bool v4lGrabberState) const { GLOBAL_GRABBER_V4L_ENABLE = v4lGrabberState; }
 	bool getAudioGrabberState() const { return GLOBAL_GRABBER_AUDIO_ENABLE; }
-	void setAudioGrabberState(bool audioGrabberState) { GLOBAL_GRABBER_AUDIO_ENABLE = audioGrabberState; }
+	void setAudioGrabberState(bool audioGrabberState) const { GLOBAL_GRABBER_AUDIO_ENABLE = audioGrabberState; }
 
 	static QStringList availableGrabbers(GrabberTypeFilter type = GrabberTypeFilter::ALL);
 
-public:
 	template <typename Grabber_T>
 	bool transferFrame(Grabber_T &grabber)
 	{
-		int w = grabber.getImageWidth();
-		int h = grabber.getImageHeight();
-		if ( _image.width() != w || _image.height() != h)
+		if (grabber.isUsingImageResampler())
 		{
-			_image.resize(w, h);
+			// The ImageResampler sizes the image itself (capture resolution divided by the
+			// pixel decimation). Pre-sizing it to the configured capture size would only
+			// cause an expensive resize round-trip for every single frame.
+			if (_image.isNull())
+			{
+				_image.resize(grabber.getImageWidth(), grabber.getImageHeight());
+			}
+		}
+		else
+		{
+			int w = grabber.getImageWidth();
+			int h = grabber.getImageHeight();
+
+			if (_image.width() != w || _image.height() != h)
+			{
+				qCDebug(image_track) << "Image [" << _image.id() << "], resizing image from " << _image.width() << "x" << _image.height() << " to " << w << "x" << h;
+				_image.resize(w, h);
+			}
 		}
 
 		int ret = grabber.grabFrame(_image);
@@ -155,7 +174,7 @@ public slots:
 	///
 	virtual void handleSettingsUpdate(settings::type type, const QJsonDocument& config);
 
-	void handleEvent(Event event);
+	virtual void handleEvent(Event event);
 
 signals:
 	///
@@ -167,9 +186,6 @@ private slots:
 	/// @brief Handle a source request event from Hyperion.
 	/// Will start and stop grabber based on active listeners count
 	void handleSourceRequest(hyperion::Components component, int hyperionInd, bool listen);
-
-	///
-
 
 protected:
 
@@ -192,11 +208,17 @@ protected:
 	///
 	void updateTimer(int interval);
 
-
-	QString _grabberName;
-
 	/// The Logger instance
-	Logger * _log;
+	QSharedPointer<Logger> _log;
+
+private:
+
+	void handleSourceRequestScreen(hyperion::Components component, int hyperionInd, bool listen);
+	void handleSourceRequestVideo(hyperion::Components component, int hyperionInd, bool listen);
+	void handleSourceRequestAudio(hyperion::Components component, int hyperionInd, bool listen);
+
+	Grabber *_ggrabber;
+	QString _grabberName;
 
 	/// The timer for generating events with the specified update rate
 	QScopedPointer<QTimer> _timer;
@@ -204,10 +226,6 @@ protected:
 	/// The calculated update rate [ms]
 	int _updateInterval_ms;
 
-	Grabber *_ggrabber;
-
 	/// The image used for grabbing frames
 	Image<ColorRgb> _image;
-
-	bool _isAvailable;
 };

@@ -3,7 +3,6 @@
 #include <qmdnsengine/service.h>
 
 // Qt includes
-#include <QThread>
 #include <QJsonObject>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -15,42 +14,94 @@
 #include <utils/Logger.h>
 #include <utils/WaitTime.h>
 #include <utils/NetUtils.h>
+#include <utils/JsonUtils.h>
+#include <utils/MemoryTracker.h>
+
+Q_LOGGING_CATEGORY(mdns_browser, "hyperion.mdns.browser")
+Q_LOGGING_CATEGORY(mdns_browser_cache, "hyperion.mdns.browser.cache")
 
 namespace {
-	const bool verboseBrowser = false;
-	const int SERVICE_LOOKUP_RETRIES = 5;
+const int SERVICE_LOOKUP_RETRIES = 5;
 } // End of constants
 
-QScopedPointer<MdnsBrowser> MdnsBrowser::instance;
+QSharedPointer<MdnsBrowser> MdnsBrowser::instance;
 
 MdnsBrowser::MdnsBrowser(QObject* parent)
 	: QObject(parent)
 	, _log(Logger::getInstance("MDNS"))
+	, _server(nullptr)
+	, _cache(nullptr)
 {
+	TRACK_SCOPE();
+	qRegisterMetaType<QMdnsEngine::Message>("QMdnsEngine::Message");
 	qRegisterMetaType<QHostAddress>("QHostAddress");
 }
 
 MdnsBrowser::~MdnsBrowser()
 {
-	_browsedServiceTypes.clear();
+	TRACK_SCOPE();
 }
 
-QScopedPointer<MdnsBrowser>& MdnsBrowser::getInstance()
+void MdnsBrowser::initMdns()
 {
-	if (!instance)
+	if (!_server) // Ensure it only initializes once
 	{
-		instance.reset(new MdnsBrowser());
+		_server.reset(new QMdnsEngine::Server());
+		_cache.reset(new QMdnsEngine::Cache());
+	}
+}
+
+void MdnsBrowser::stop()
+{
+	qCDebug(mdns_browser) << "Stopping MdnsBrowser";
+	_browsedServiceTypes.clear();
+	_cache.reset();
+	_server.reset();
+
+	Info(_log, "mDNS-Browser stopped");
+
+	emit isStopped();
+
+	qCDebug(mdns_browser) << "MdnsBrowser stopped";
+}
+
+QSharedPointer<MdnsBrowser>& MdnsBrowser::getInstance(QThread* externalThread)
+{
+	if (instance.isNull())
+	{
+		CREATE_INSTANCE_WITH_TRACKING(instance, MdnsBrowser, nullptr, nullptr);
+		if (externalThread != nullptr) // Move to existing thread if provided
+		{
+			instance->moveToThread(externalThread);
+			qCDebug(mdns_browser) << "MdnsBrowser running in thread: " << externalThread->objectName();
+
+			// Ensure _server and _cache are initialized inside externalThread
+			QMetaObject::invokeMethod(instance.get(), "initMdns", Qt::QueuedConnection);
+		}
+		else
+		{
+			instance->initMdns(); // Run in the same thread
+		}
 	}
 
 	return instance;
+}
+
+void MdnsBrowser::destroyInstance()
+{
+	if (!instance.isNull())
+	{
+		qCDebug(mdns_browser) << "Destroying MdnsBrowser";
+		instance.clear();
+	}
 }
 
 void MdnsBrowser::browseForServiceType(const QByteArray& serviceType)
 {
 	if (!_browsedServiceTypes.contains(serviceType))
 	{
-		DebugIf(verboseBrowser, _log, "Start new mDNS browser for serviceType [%s], Thread: %s", serviceType.constData(), QSTRING_CSTR(QThread::currentThread()->objectName()));
-		QSharedPointer<QMdnsEngine::Browser> newBrowser = QSharedPointer<QMdnsEngine::Browser>::create(&_server, serviceType, &_cache);
+		qCDebug(mdns_browser) << "Start new mDNS browser for serviceType:" << serviceType;
+		QSharedPointer<QMdnsEngine::Browser> const newBrowser = QSharedPointer<QMdnsEngine::Browser>::create(_server.get(), serviceType, _cache.get());
 
 		QObject::connect(newBrowser.get(), &QMdnsEngine::Browser::serviceAdded, this, &MdnsBrowser::onServiceAdded);
 		QObject::connect(newBrowser.get(), &QMdnsEngine::Browser::serviceUpdated, this, &MdnsBrowser::onServiceUpdated);
@@ -60,169 +111,138 @@ void MdnsBrowser::browseForServiceType(const QByteArray& serviceType)
 	}
 	else
 	{
-		DebugIf(verboseBrowser, _log, "Use existing mDNS browser for serviceType [%s], Thread: %s", serviceType.constData(), QSTRING_CSTR(QThread::currentThread()->objectName()));
+		qCDebug(mdns_browser) << "Use existing mDNS browser for serviceType:" << serviceType;
 	}
 }
 
 void MdnsBrowser::onServiceAdded(const QMdnsEngine::Service& service)
 {
-	DebugIf(verboseBrowser, _log, "Discovered service [%s] at host: %s, port: %u, Thread: %s", service.name().constData(), service.hostname().constData(), service.port(), QSTRING_CSTR(QThread::currentThread()->objectName()));
+	qCDebug(mdns_browser) << "Discovered service:" << service.name() << "at host:" << service.hostname() << ", port:" << service.port();
 	emit serviceFound(service);
 }
 
-void MdnsBrowser::onServiceUpdated(const QMdnsEngine::Service& service)
+void MdnsBrowser::onServiceUpdated(const QMdnsEngine::Service& service) const
 {
-	DebugIf(verboseBrowser, _log, "[%s], Name: [%s], Port: [%u], Thread: %s", service.type().constData(), service.name().constData(), service.port(), QSTRING_CSTR(QThread::currentThread()->objectName()));
+	qCDebug(mdns_browser) << "Service:" << service.type() << "was updated, name:" << service.name() << ", port:" << service.port();
 }
 
 void MdnsBrowser::onServiceRemoved(const QMdnsEngine::Service& service)
 {
-	DebugIf(verboseBrowser, _log, "[%s], Name: [%s], Port: [%u], Thread: %s", service.type().constData(), service.name().constData(), service.port(), QSTRING_CSTR(QThread::currentThread()->objectName()));
+	qCDebug(mdns_browser) << "Service:" << service.type() << "was removed, name:" << service.name() << ", port:" << service.port();
 	emit serviceRemoved(service);
 }
 
-QHostAddress MdnsBrowser::getHostFirstAddress(const QByteArray& hostname)
+void MdnsBrowser::onHostNameResolved(QString hostname, QHostAddress address) const
 {
-	DebugIf(verboseBrowser, _log, "for hostname [%s], Thread: %s", hostname.constData(), QSTRING_CSTR(QThread::currentThread()->objectName()));
-	QByteArray toBeResolvedHostName {hostname};
+	qCDebug(mdns_browser) << "Resolved mDNS hostname:" << hostname << "to IP-address:" << address;
+}
 
-	QHostAddress hostAddress;
+void MdnsBrowser::resolveFirstAddress(QSharedPointer<Logger> log, const QString& hostname, const std::chrono::milliseconds timeout)
+{
+	qCDebug(mdns_browser) << "Resolve first address for hostname:" << hostname << "with timeout of:" << timeout.count() << "ms";
+	resolveFirstAddress(log, hostname, QAbstractSocket::AnyIPProtocol, timeout);
+}
 
-	if (toBeResolvedHostName.endsWith(".local"))
+void MdnsBrowser::resolveFirstAddress(QSharedPointer<Logger> log, const QString& hostname, QAbstractSocket::NetworkLayerProtocol protocol)
+{
+	qCDebug(mdns_browser) << "Resolve first address for hostname:" << hostname << "with protocol:" << protocol;
+	resolveFirstAddress(log, hostname, protocol, DEFAULT_ADDRESS_RESOLVE_TIMEOUT);
+}
+
+void MdnsBrowser::resolveFirstAddress(QSharedPointer<Logger> log, const QString& hostname, QAbstractSocket::NetworkLayerProtocol protocol, const std::chrono::milliseconds timeout)
+{
+	qRegisterMetaType<QMdnsEngine::Message>("Message");
+
+	QHostAddress resolvedAddress;
+
+	qCDebug(mdns_browser) << "Resolve first address for hostname:" << hostname << "with protocol:" << protocol << "and timeout of:" << timeout.count() << "ms";
+
+	if (!isMdns(hostname))
 	{
-		toBeResolvedHostName.append('.');
+		qCWarning(mdns_browser) << "Hostname:" << hostname << "is not an mDNS hostname.";
+		emit isFirstAddressResolved(hostname, resolvedAddress);
+		return;
 	}
-	if (toBeResolvedHostName.endsWith(".local."))
+
+	QByteArray hostLookupName = hostname.toUtf8();
+
+	if (!hostLookupName.endsWith('.'))
 	{
-		QList<QMdnsEngine::Record> aRecords;
-		if (_cache.lookupRecords(toBeResolvedHostName, QMdnsEngine::A, aRecords))
-		{
-			foreach(QMdnsEngine::Record record, aRecords)
-			{
-				// Do not publish link local addresses
+		hostLookupName.append('.');
+	}
+
+	QMdnsEngine::Resolver const resolver(_server.get(), hostLookupName, _cache.get());
+	qCDebug(mdns_browser) << "Wait for resolver on mDNS hostname:" << hostname;
+
+	QEventLoop loop;
+	QTimer timer;
+
+	timer.setSingleShot(true);
+	connect(&timer, &QTimer::timeout, &loop, &QEventLoop::quit);
+
+	connect(&resolver, &QMdnsEngine::Resolver::resolved, &loop, [hostname, protocol, &loop, &resolvedAddress](const QHostAddress &address)
+	{
+		// Ignore link-local addresses
 #if (QT_VERSION >= QT_VERSION_CHECK(5, 11, 0))
-				if (!record.address().isLinkLocal())
+		if (address.isLinkLocal())
 #else
-				if (!record.address().toString().startsWith("fe80"))
+		if (address.toString().startsWith("fe80"))
 #endif
-				{
-					hostAddress = record.address();
-					DebugIf(verboseBrowser, _log, "Hostname [%s] translates to IPv4-address [%s]", toBeResolvedHostName.constData(), QSTRING_CSTR(hostAddress.toString()));
-					break;
-				}
-			}
+		{
+			return;
+		}
+
+		if (protocol == QAbstractSocket::AnyIPProtocol || address.protocol() == protocol)
+		{
+			qCDebug(mdns_browser) << "Resolved mDNS hostname:" << hostname << "matches the protocol:" << protocol << ", resolved IP-address:" << address;
+			resolvedAddress = address;
+			loop.quit();
 		}
 		else
 		{
-			QList<QMdnsEngine::Record> aaaaRecords;
-			if (_cache.lookupRecords(toBeResolvedHostName, QMdnsEngine::AAAA, aaaaRecords))
-			{
-				foreach(QMdnsEngine::Record record, aaaaRecords)
-				{
-					// Do not publish link local addresses
-#if (QT_VERSION >= QT_VERSION_CHECK(5, 11, 0))
-					if (!record.address().isLinkLocal())
-#else
-					if (!record.address().toString().startsWith("fe80"))
-#endif
-					{
-						hostAddress = record.address();
-						DebugIf(verboseBrowser, _log, "Hostname [%s] translates to IPv6-address [%s]", toBeResolvedHostName.constData(), QSTRING_CSTR(hostAddress.toString()));
-						break;
-					}
-				}
-			}
-			else
-			{
-				DebugIf(verboseBrowser, _log, "IP-address for hostname [%s] not yet in cache, start resolver.", toBeResolvedHostName.constData());
-				qRegisterMetaType<QMdnsEngine::Message>("Message");
-				_resolver.reset(new QMdnsEngine::Resolver(&_server, toBeResolvedHostName, &_cache));
-				connect(_resolver.get(), &QMdnsEngine::Resolver::resolved, this, &MdnsBrowser::onHostNameResolved);
-			}
-		}
-	}
-	return hostAddress;
-}
+			qCDebug(mdns_browser) << "Ignoring address" << address << "for" << hostname << "- protocol mismatch. Requested:" << protocol << "Got:" << address.protocol();
+		} 
+	});
 
-void MdnsBrowser::onHostNameResolved(const QHostAddress& address)
-{
-	DebugIf(verboseBrowser, _log, "for address [%s], Thread: %s", QSTRING_CSTR(address.toString()), QSTRING_CSTR(QThread::currentThread()->objectName()));
+	timer.start(timeout);
+	loop.exec();
 
-	// Do not publish link local addresses
-#if (QT_VERSION >= QT_VERSION_CHECK(5, 11, 0))
-	if (!address.isLinkLocal())
-#else
-	if (!address.toString().startsWith("fe80"))
-#endif
+	if (resolvedAddress.isNull())
 	{
-		emit addressResolved(address);
-	}
-}
-
-bool MdnsBrowser::resolveAddress(Logger* log, const QString& hostname, QHostAddress& hostAddress, std::chrono::milliseconds timeout)
-{
-	DebugIf(verboseBrowser, log, "Get address for hostname [%s], Thread: %s", QSTRING_CSTR(hostname), QSTRING_CSTR(QThread::currentThread()->objectName()));
-
-	bool isHostAddressOK{ false };
-	if (hostname.endsWith(".local") || hostname.endsWith(".local."))
-	{
-		hostAddress = getHostFirstAddress(hostname.toUtf8());
-
-		if (hostAddress.isNull())
-		{
-			DebugIf(verboseBrowser, log, "Wait for resolver on hostname [%s]", QSTRING_CSTR(hostname));
-
-			QEventLoop loop;
-			QTimer timer;
-
-			QObject::connect(MdnsBrowser::getInstance().data(), &MdnsBrowser::addressResolved, &loop, &QEventLoop::quit);
-			weakConnect(MdnsBrowser::getInstance().data(), &MdnsBrowser::addressResolved,
-				[&hostAddress, hostname, log](const QHostAddress& resolvedAddress) {
-					DebugIf(verboseBrowser, log, "Resolver resolved hostname [%s] to address [%s], Thread: %s", QSTRING_CSTR(hostname), QSTRING_CSTR(resolvedAddress.toString()), QSTRING_CSTR(QThread::currentThread()->objectName()));
-					hostAddress = resolvedAddress;
-				});
-
-			QTimer::connect(&timer, &QTimer::timeout, &loop, &QEventLoop::quit);
-			timer.start(static_cast<int>(timeout.count()));
-			loop.exec();
-		}
-
-		if (!hostAddress.isNull())
-		{
-			Debug(log, "Resolved mDNS hostname [%s] to address [%s]", QSTRING_CSTR(hostname), QSTRING_CSTR(hostAddress.toString()));
-			isHostAddressOK = true;
-		}
-		else
-		{
-			QObject::disconnect(MdnsBrowser::getInstance().data(), &MdnsBrowser::addressResolved, nullptr, nullptr);
-			Error(log, "Resolved mDNS hostname [%s] timed out", QSTRING_CSTR(hostname));
-		}
+		Error(log, "Failed to resolve mDNS hostname: \"%s\"", QSTRING_CSTR(hostname));
 	}
 	else
 	{
-		Error(log, "Hostname [%s] is not an mDNS hostname.", QSTRING_CSTR(hostname));
-		isHostAddressOK = false;
+		qCDebug(mdns_browser) << "Resolved mDNS hostname:" << hostname << "to IP-address:" << resolvedAddress;
 	}
-	return isHostAddressOK;
+
+	emit isFirstAddressResolved(hostname, resolvedAddress);
 }
 
-QMdnsEngine::Record MdnsBrowser::getServiceInstanceRecord(const QByteArray& serviceInstance, const std::chrono::milliseconds waitTime) const
+void MdnsBrowser::resolveServiceInstance(const QByteArray& serviceInstance, const std::chrono::milliseconds waitTime) const
 {
-	DebugIf(verboseBrowser, _log, "Get service instance [%s] details, Thread: %s",serviceInstance.constData(), QSTRING_CSTR(QThread::currentThread()->objectName()));
+	qCDebug(mdns_browser) << "Get details for service instance:" << serviceInstance;
 
-	QByteArray service{ serviceInstance };
-
-	if (!service.endsWith('.'))
+	if (_cache.isNull())
 	{
-		service.append('.');
+		emit isServiceRecordResolved(serviceInstance, QMdnsEngine::Record());
+		return;
+	}
+
+	QByteArray serviceLookupName = serviceInstance;
+
+	if (!serviceLookupName.endsWith('.'))
+	{
+		serviceLookupName.append('.');
 	}
 
 	QMdnsEngine::Record srvRecord;
 	bool found { false };
 	int retries { SERVICE_LOOKUP_RETRIES };
-	do
+
+	while (!found && retries >= 0)
 	{
-		if (_cache.lookupRecord(service, QMdnsEngine::SRV, srvRecord))
+		if (!_cache.isNull() && _cache->lookupRecord(serviceLookupName, QMdnsEngine::SRV, srvRecord))
 		{
 			found = true;
 		}
@@ -231,146 +251,194 @@ QMdnsEngine::Record MdnsBrowser::getServiceInstanceRecord(const QByteArray& serv
 			wait(waitTime);
 			--retries;
 		}
-
-	} while (!found && retries >= 0);
-
-	if (found)
-	{
-		DebugIf(verboseBrowser, _log, "Service record found for service instance [%s]", service.constData());
-
 	}
-	else
+
+	printCache(nullptr, QMdnsEngine::ANY);
+
+	if (!_server.isNull())
 	{
-		Debug(_log, "No service record found for service instance [%s]", service.constData());
+		if (found)
+		{
+			qCDebug(mdns_browser) << "Service record found for service instance:" << serviceLookupName;
+
+		}
+		else
+		{
+			qCWarning(mdns_browser) << "No service record found for service instance:" << serviceLookupName;
+		}
 	}
-	return srvRecord;
+	emit isServiceRecordResolved(serviceInstance, srvRecord);
 }
 
 QMdnsEngine::Service MdnsBrowser::getFirstService(const QByteArray& serviceType, const QString& filter, const std::chrono::milliseconds waitTime) const
 {
-	DebugIf(verboseBrowser,_log, "Get first service of type [%s], matching name: [%s]", QSTRING_CSTR(QString(serviceType)), QSTRING_CSTR(filter));
+	qCDebug(mdns_browser) << "Get first service of type:" << serviceType << ", matching name:" << filter;
+
+	if (_cache.isNull())
+	{
+		return {};
+	}
 
 	QMdnsEngine::Service service;
+	QRegularExpression const regEx(filter);
 
-	QRegularExpression regEx(filter);
 	if (!regEx.isValid()) {
 		QString errorString = regEx.errorString();
-		int errorOffset = regEx.patternErrorOffset();
-
-		Error(_log, "Filtering regular expression [%s] error [%d]:[%s]", QSTRING_CSTR(filter), errorOffset, QSTRING_CSTR(errorString));
+		qCWarning(mdns_browser) << "Filtering regular expression:" << filter << "error:" << regEx.patternErrorOffset() << ":" << errorString;
+		return service;
 	}
-	else
+
+	bool found { false };
+	int retries = 3;
+	QList<QMdnsEngine::Record> ptrRecords;
+
+	while (!found && retries >= 0)
 	{
-		QList<QMdnsEngine::Record> ptrRecords;
-
-		bool found {false};
-		int retries = 3;
-		do
+		if (!_cache.isNull() && _cache->lookupRecords(serviceType, QMdnsEngine::PTR, ptrRecords))
 		{
-			if (_cache.lookupRecords(serviceType, QMdnsEngine::PTR, ptrRecords))
+			for (const auto& ptrRecord : std::as_const(ptrRecords))
 			{
-				for (int ptrCounter = 0; ptrCounter < ptrRecords.size(); ++ptrCounter)
+				QByteArray const serviceNameFull = ptrRecord.target();
+
+				if (regEx.match(serviceNameFull.constData()).hasMatch())
 				{
-					QByteArray serviceNameFull = ptrRecords.at(ptrCounter).target();
-
-					QRegularExpressionMatch match = regEx.match(serviceNameFull.constData());
-					if (match.hasMatch())
+					QMdnsEngine::Record srvRecord;
+					if (_cache->lookupRecord(serviceNameFull, QMdnsEngine::SRV, srvRecord))
 					{
-						QMdnsEngine::Record srvRecord;
-						if (!_cache.lookupRecord(serviceNameFull, QMdnsEngine::SRV, srvRecord))
-						{
-							DebugIf(verboseBrowser, _log, "No SRV record for [%s] found, skip entry", serviceNameFull.constData());
-						}
-						else
-						{
-							if (serviceNameFull.endsWith("." + serviceType))
-							{
-								service.setName(serviceNameFull.left(serviceNameFull.length() - serviceType.length() - 1));
-							}
-							else
-							{
-								service.setName(srvRecord.name());
-							}
-							service.setPort(srvRecord.port());
+						service.setName(serviceNameFull.endsWith("." + serviceType)
+										? serviceNameFull.left(serviceNameFull.length() - serviceType.length() - 1)
+										: srvRecord.name());
 
-							QByteArray hostName = srvRecord.target();
-							//Remove trailing dot
-							hostName.chop(1);
-							service.setHostname(hostName);
-							service.setAttributes(srvRecord.attributes());
-							found = true;
-						}
+						service.setPort(srvRecord.port());
+
+						QByteArray hostName = srvRecord.target();
+						hostName.chop(1);  // Remove trailing dot
+						service.setHostname(hostName);
+						service.setAttributes(srvRecord.attributes());
+						found = true;
 					}
 				}
 			}
-			else
-			{
-				wait(waitTime);
-				--retries;
-			}
-
-		} while (!found && retries >= 0);
-
-		if (found)
-		{
-			DebugIf(verboseBrowser,_log, "Service of type [%s] found", serviceType.constData());
 		}
-		else
-		{
-			Debug(_log, "No service of type [%s] found", serviceType.constData());
 
+		if (!found)
+		{
+			wait(waitTime); // Uses your existing wait function with event loop
+			--retries;
 		}
+	}
+
+	if (found)
+	{
+		qCDebug(mdns_browser) << "Service of type:" << serviceType << "found";
+	}
+	else
+	{
+		qCWarning(mdns_browser) << "No service of type:" << serviceType << "found";
 	}
 
 	return service;
 }
 
+/// @brief Queries the local mDNS cache for services of a given type, filters
+///        them by name, and returns the matching entries as a JSON array.
+///
+/// The function looks up PTR records for @p serviceType in the in-memory mDNS
+/// cache.  For each PTR record whose target name matches the @p filter regular
+/// expression, it resolves the companion SRV record to obtain the host name and
+/// port, and optionally the TXT record for additional service metadata.  The
+/// results are assembled into JSON objects and appended to the returned array.
+///
+/// @par Retry strategy
+/// If the cache returns no matches on the first attempt, the function waits
+/// @p waitTime and retries up to 3 times total before giving up.  This allows
+/// the mDNS browser time to populate the cache with freshly received multicast
+/// responses.
+///
+/// @par Returned JSON schema (one element of the array)
+/// @code{.json}
+/// {
+///   "id":       "MyHyperion._tcp.local.",  // raw PTR target (includes trailing dot)
+///   "service":  "MyHyperion._tcp.local",   // PTR target with trailing dot removed
+///   "type":     "_hyperiond-http._tcp.local.",
+///   "name":     "MyHyperion",              // human-readable service label
+///   "hostname": "raspberrypi",             // SRV target host (trailing dot removed)
+///   "domain":   "local.",
+///   "sameHost": true,                      // true when the service runs on this machine
+///   "port":     8090,
+///   "txt": {                               // optional — only present when a TXT record exists
+///     "version": "2.0.16"
+///   }
+/// }
+/// @endcode
+///
+/// @param serviceType The mDNS service type to look up
+///                    (e.g. @c "_hyperiond-http._tcp.local.").
+/// @param filter      A @c QRegularExpression pattern applied to each PTR record's
+///                    target name.  Pass an empty string or @c ".*" to match all.
+/// @param waitTime    How long to wait between retry attempts when the cache is
+///                    empty or no records match.
+/// @return A @c QJsonArray of matching service descriptors.  Returns an empty
+///         array when the cache is null, the @p filter regex is invalid, or no
+///         matching services are found within the retry budget.
 QJsonArray MdnsBrowser::getServicesDiscoveredJson(const QByteArray& serviceType, const QString& filter, const std::chrono::milliseconds waitTime) const
 {
-	DebugIf(verboseBrowser,_log, "Get services of type [%s], matching name: [%s], Thread: %s", QSTRING_CSTR(QString(serviceType)), QSTRING_CSTR(filter), QSTRING_CSTR(QThread::currentThread()->objectName()));
+	qCDebug(mdns_browser) << "Get services of type:" << serviceType << ", matching name:" << filter;
+
+	// Nothing to search if the cache has not been initialised yet.
+	if (_cache.isNull())
+	{
+		return {};
+	}
 
 	QJsonArray result;
 
-	QRegularExpression regEx(filter);
+	// Validate the caller-supplied filter pattern before using it.
+	QRegularExpression const regEx(filter);
 	if (!regEx.isValid()) {
-		QString errorString = regEx.errorString();
-		int errorOffset = regEx.patternErrorOffset();
+		QString const errorString = regEx.errorString();
+		qsizetype const errorOffset = regEx.patternErrorOffset();
 
-		Error(_log, "Filtering regular expression [%s] error [%d]:[%s]", QSTRING_CSTR(filter), errorOffset, QSTRING_CSTR(errorString));
+		qCWarning(mdns_browser) << "Filtering regular expression:" << filter << "error:" << errorOffset << ":" << errorString;
 	}
 	else
 	{
 		QList<QMdnsEngine::Record> ptrRecords;
 
+		// Retry loop: wait for the cache to be populated if no records are found yet.
 		int retries = 3;
 		do
 		{
-			if (_cache.lookupRecords(serviceType, QMdnsEngine::PTR, ptrRecords))
+			if (!_cache.isNull() && _cache->lookupRecords(serviceType, QMdnsEngine::PTR, ptrRecords))
 			{
-				for (int ptrCounter = 0; ptrCounter < ptrRecords.size(); ++ptrCounter)
+				for (const auto& ptrRecord : std::as_const(ptrRecords))
 				{
-					QByteArray serviceName = ptrRecords.at(ptrCounter).target();
-
-					QRegularExpressionMatch match = regEx.match(serviceName.constData());
-					if (match.hasMatch())
+					QByteArray const serviceName = ptrRecord.target();
+					// Apply the name filter before doing any further record lookups.
+					if (regEx.match(serviceName.constData()).hasMatch())
 					{
+						// Resolve the SRV record to get the host name and port.
 						QMdnsEngine::Record srvRecord;
-						if (!_cache.lookupRecord(serviceName, QMdnsEngine::SRV, srvRecord))
+						if (!_cache->lookupRecord(serviceName, QMdnsEngine::SRV, srvRecord))
 						{
-							Debug(_log, "No SRV record for [%s] found, skip entry", serviceName.constData());
+							// A PTR record without a corresponding SRV record is incomplete — skip it.
+							qCWarning(mdns_browser) << "No SRV record for:" << serviceName << "found, skip entry";
 						}
 						else
 						{
 							QJsonObject obj;
-							QString domain = "local.";
+							QString const domain = "local.";
 
 							obj.insert("id", serviceName.constData());
 
+							// Strip the trailing dot that mDNS appends to fully-qualified names.
 							QString service = serviceName;
 							service.chop(1);
 							obj.insert("service", service);
 							obj.insert("type", serviceType.constData());
 
+							// Extract the human-readable service label by removing the
+							// service-type suffix from the full service name.
 							QString name;
 							if (serviceName.endsWith("." + serviceType))
 							{
@@ -385,7 +453,8 @@ QJsonArray MdnsBrowser::getServicesDiscoveredJson(const QByteArray& serviceType,
 							obj.insert("hostname", QString(hostName));
 							obj.insert("domain", domain);
 
-							//Tag records where the service is provided by this host
+							// Tag records where the service is provided by this host so
+							// the UI can highlight local instances.
 							QByteArray localHostname = QHostInfo::localHostName().toUtf8();
 							localHostname = localHostname.replace('.', '-');
 
@@ -396,16 +465,17 @@ QJsonArray MdnsBrowser::getServicesDiscoveredJson(const QByteArray& serviceType,
 							}
 							obj.insert("sameHost", isSameHost);
 
-							quint16 port = srvRecord.port();
+							quint16 const port = srvRecord.port();
 							obj.insert("port", port);
 
+							// Append TXT record attributes when available (e.g. version info).
 							QMdnsEngine::Record txtRecord;
-							if (_cache.lookupRecord(serviceName, QMdnsEngine::TXT, txtRecord))
+							if (_cache->lookupRecord(serviceName, QMdnsEngine::TXT, txtRecord))
 							{
-								QMap<QByteArray, QByteArray> txtAttributes = txtRecord.attributes();
+								QMap<QByteArray, QByteArray> const txtAttributes = txtRecord.attributes();
 
 								QVariantMap txtMap;
-								QMapIterator<QByteArray, QByteArray> iterator(txtAttributes);
+								QMapIterator iterator(txtAttributes);
 								while (iterator.hasNext()) {
 									iterator.next();
 									txtMap.insert(iterator.key(), iterator.value());
@@ -418,6 +488,7 @@ QJsonArray MdnsBrowser::getServicesDiscoveredJson(const QByteArray& serviceType,
 				}
 			}
 
+			// Back off and retry when the cache has not delivered any results yet.
 			if ( result.isEmpty())
 			{
 				wait(waitTime);
@@ -428,12 +499,11 @@ QJsonArray MdnsBrowser::getServicesDiscoveredJson(const QByteArray& serviceType,
 
 		if (!result.isEmpty())
 		{
-			DebugIf(verboseBrowser,_log, "result: [%s]", QString(QJsonDocument(result).toJson(QJsonDocument::Compact)).toUtf8().constData());
+			qCDebug(mdns_browser).noquote() << "result:" << JsonUtils::toCompact(result);
 		}
 		else
 		{
-			Debug(_log, "No service of type [%s] found", serviceType.constData());
-
+			qCWarning(mdns_browser) << "No service of type:" << serviceType << "found";
 		}
 	}
 
@@ -442,43 +512,44 @@ QJsonArray MdnsBrowser::getServicesDiscoveredJson(const QByteArray& serviceType,
 
 void MdnsBrowser::printCache(const QByteArray& name, quint16 type) const
 {
-	DebugIf(verboseBrowser,_log, "for type: %s", QSTRING_CSTR(QMdnsEngine::typeName(type)));
+	qCDebug(mdns_browser_cache) << "mDNS Browser Cache for type:" << QMdnsEngine::typeName(type);
 	QList<QMdnsEngine::Record> records;
-	if (_cache.lookupRecords(name, type, records))
+	if (!_cache.isNull() && _cache->lookupRecords(name, type, records))
 	{
-		qDebug() << "";
-		foreach(QMdnsEngine::Record record, records)
+		foreach(QMdnsEngine::Record const record, records)
 		{
-			qDebug() << QMdnsEngine::typeName(record.type()) << "," << record.name() << "], ttl       : " << record.ttl();
+			qCDebug(mdns_browser_cache) << QMdnsEngine::typeName(record.type()) << "," << record.name() << ", ttl       :" << record.ttl();
 
 			switch (record.type()) {
 			case QMdnsEngine::PTR:
-				qDebug() << QMdnsEngine::typeName(record.type()) << "," << record.name() << ", target    : " << record.target();
-				break;
+				qCDebug(mdns_browser_cache) << QMdnsEngine::typeName(record.type()) << "," << record.name() << ", target    :" << record.target();
+			break;
 
 			case QMdnsEngine::SRV:
-				qDebug() << QMdnsEngine::typeName(record.type()) << "," << record.name() << ", target    : " << record.target();
-				qDebug() << QMdnsEngine::typeName(record.type()) << "," << record.name() << ", port      : " << record.port();
-				qDebug() << QMdnsEngine::typeName(record.type()) << "," << record.name() << ", priority  : " << record.priority();
-				qDebug() << QMdnsEngine::typeName(record.type()) << "," << record.name() << ", weight    : " << record.weight();
-				break;
+				qCDebug(mdns_browser_cache) << QMdnsEngine::typeName(record.type()) << "," << record.name() << ", target    :" << record.target();
+				qCDebug(mdns_browser_cache) << QMdnsEngine::typeName(record.type()) << "," << record.name() << ", port      :" << record.port();
+				qCDebug(mdns_browser_cache) << QMdnsEngine::typeName(record.type()) << "," << record.name() << ", priority  :" << record.priority();
+				qCDebug(mdns_browser_cache) << QMdnsEngine::typeName(record.type()) << "," << record.name() << ", weight    :" << record.weight();
+			break;
 			case QMdnsEngine::TXT:
-				qDebug() << QMdnsEngine::typeName(record.type()) << "," << record.name() << ", attributes: " << record.attributes();
-				break;
+				qCDebug(mdns_browser_cache) << QMdnsEngine::typeName(record.type()) << "," << record.name() << ", attributes:" << record.attributes();
+			break;
 
 			case QMdnsEngine::NSEC:
-				qDebug() << QMdnsEngine::typeName(record.type()) << "," << record.name() << ", nextDomNam: " << record.nextDomainName();
-				break;
+				qCDebug(mdns_browser_cache) << QMdnsEngine::typeName(record.type()) << "," << record.name() << ", nextDomNam:" << record.nextDomainName();
+			break;
 
 			case QMdnsEngine::A:
 			case QMdnsEngine::AAAA:
-				qDebug() << QMdnsEngine::typeName(record.type()) << "," << record.name() << ", address   : " << record.address();
-				break;
+				qCDebug(mdns_browser_cache) << QMdnsEngine::typeName(record.type()) << "," << record.name() << ", address   :" << record.address();
+			break;
+			default:
+			break;
 			}
 		}
 	}
 	else
 	{
-		DebugIf(verboseBrowser,_log, "Cash is empty for type: %s", QSTRING_CSTR(QMdnsEngine::typeName(type)));
+		qCDebug(mdns_browser) << "Cache is empty for type:" << QMdnsEngine::typeName(type);
 	}
 }

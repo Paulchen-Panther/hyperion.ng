@@ -1,5 +1,12 @@
 #pragma once
 
+#include <QDir>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QMap>
+#include <QSharedPointer>
+#include <QWeakPointer>
+
 // util
 #include <utils/Logger.h>
 #include <effectengine/EffectDefinition.h>
@@ -14,18 +21,29 @@ private:
 	EffectFileHandler(const QString& rootPath, const QJsonDocument& effectConfig, QObject* parent = nullptr);
 
 public:
-	static EffectFileHandler* efhInstance;
-	static EffectFileHandler* getInstance() { return efhInstance; }
+	static void createInstance(const QString& rootPath, const QJsonDocument& effectConfig, QObject* parent = nullptr);
+	static QSharedPointer<EffectFileHandler> getInstance();
+	static QWeakPointer<EffectFileHandler> getInstanceWeak() { return _instance.toWeakRef(); }
+	static void destroyInstance();
+	static bool isValid();
+
+private:
+	static QSharedPointer<EffectFileHandler> _instance;
+
+public:
+	QJsonObject getEffectConfig() const { return _effectConfig; };
+
+	QString getRootPath() const { return _rootPath; }
 
 	///
 	/// @brief Get all available effects
 	///
-	std::list<EffectDefinition> getEffects() const { return _availableEffects; }
+	QList<EffectDefinition> getEffects() const { return _availableEffects; }
 
 	///
 	/// @brief Get all available schemas
 	///
-	std::list<EffectSchema> getEffectSchemas() const { return _effectSchemas; }
+	QList<EffectSchema> getEffectSchemas() const { return _effectSchemas; }
 
 	///
 	/// @brief Save an effect
@@ -71,14 +89,44 @@ private:
 	///
 	bool loadEffectSchema(const QString& path, const QString& effectSchemaFile, EffectSchema& effectSchema);
 
+	///
+	/// @brief Load all effect definitions from a directory, called by updateEffects()
+	///
+	void loadEffectsFromDirectory(const QString& path, const QDir& directory, const QStringList& disableList, QMap<QString, EffectDefinition>& availableEffects);
+
+	///
+	/// @brief Load all effect schemas from a directory, called by updateEffects()
+	///
+	void loadSchemasFromDirectory(const QString& path, QDir& directory);
+
+	///
+	/// @brief Resolve the file path for a new/updated effect and write it, called by saveEffect()
+	///
+	QString resolveEffectFilePath(const QJsonObject& message, const QString& effectName, const QJsonArray& effectArray, QJsonObject& effectJson);
+
+	///
+	/// @brief Save an embedded image for a gif effect, called by saveEffect()
+	///
+	QString saveEffectImage(const QJsonObject& message, const QJsonArray& effectArray, QJsonObject& effectJson);
+
+	///
+	/// @brief Remove the unused imageSource key (url/file) from the effect args
+	///
+	void cleanImageSource(const QJsonObject& message, QJsonObject& effectJson) const;
+
+	///
+	/// @brief Remove effect configuration and associated image files
+	///
+	QString removeEffectFiles(const EffectDefinition& effect, const QFileInfo& effectConfigurationFile);
+
 private:
-	QJsonObject _effectConfig;
-	Logger* _log;
+ 	QJsonObject _effectConfig;
+	QSharedPointer<Logger> _log;
 	const QString _rootPath;
 
 	// available effects
-	std::list<EffectDefinition> _availableEffects;
+	QList<EffectDefinition> _availableEffects;
 
 	// all schemas
-	std::list<EffectSchema> _effectSchemas;
+	QList<EffectSchema> _effectSchemas;
 };

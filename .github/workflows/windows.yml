@@ -1,0 +1,141 @@
+name: Windows Builds
+
+on:
+  # Reusable from push_pull.yml
+  workflow_call:
+    inputs:
+      event_name:
+        type: string
+        description: The event name
+        default: ''
+        required: false
+      pull_request_number:
+        type: string
+        description: The corresponding PR number
+        default: ''
+        required: false
+      nightly:
+        type: boolean
+        description: Nightly build
+        default: false
+        required: false
+      publish:
+        type: boolean
+        description: Package publishing
+        default: false
+        required: false
+
+jobs:
+
+  windows:
+    name: ${{ matrix.os.description }}
+    runs-on: ${{ matrix.os.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [
+          { runner: 'windows-11-arm', architecture: 'arm64', description: 'Windows 11 (arm64)' },
+          { runner: 'windows-2025',   architecture: 'x64',   description: 'Windows 2025 (x64)' }
+        ]
+
+    steps:
+      - name: ⬇ Checkout
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+          fetch-depth: 0  # Ensures all tags are fetched
+
+      - name: 🔧 Prepare
+        id: prepare
+        shell: pwsh
+        run: |
+          $version = (Get-Content .version -Raw) -replace '[\r\n]', ''
+          if ('${{ inputs.event_name }}' -eq 'pull_request') {
+            $version += '+PR${{ inputs.pull_request_number }}'
+          }
+          elseif ('${{ inputs.nightly }}' -eq 'true') {
+            $version += "+nightly$(Get-Date -Format yyyyMMdd)"
+          }
+
+          Set-Content .version $version -NoNewline
+
+          $specs = Get-Content PreBuiltSpecs.json -Raw | ConvertFrom-Json
+          $qt    = $specs.hashes.windows.'${{ matrix.os.architecture }}'.qt_version
+          if (-not $qt) {
+            throw "No qt_version for windows/${{ matrix.os.architecture }} in PreBuiltSpecs.json"
+          }
+
+          "qt_version=$qt" >> $env:GITHUB_OUTPUT
+
+      - name: 📥 Install Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.14'
+          architecture: ${{ matrix.os.architecture }}
+
+      - name: 📥 Install Qt ${{ steps.prepare.outputs.qt_version }}
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ steps.prepare.outputs.qt_version }}
+          target: 'desktop'
+          modules: 'qtserialport qtwebsockets'
+          cache: 'true'
+          cache-key-prefix: 'cache-qt-windows'
+          setup-python: 'false'
+
+      - name: 📥 Install latest CMake and Ninja
+        uses: lukka/get-cmake@latest
+        with:
+          cmakeVersion: latestrc
+          ninjaVersion: latest
+
+      - name: 🛠️ Setup MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: ${{ matrix.os.architecture }}
+
+      - name: 🛠️ Install Inno Setup 7
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INNO_VERSION: '7.1.1'
+        run: |
+          $tag  = 'is-' + $env:INNO_VERSION.Replace('.', '_')
+          $file = "innosetup-$($env:INNO_VERSION)-x64.exe"
+          $path = Join-Path $env:RUNNER_TEMP $file
+
+          gh release download $tag --repo jrsoftware/issrc --pattern $file --dir $env:RUNNER_TEMP --clobber
+          if ($LASTEXITCODE) { throw "Download of $file failed (tag $tag)" }
+
+          gh release verify-asset $tag $path --repo jrsoftware/issrc
+          if ($LASTEXITCODE) { throw "Attestation check of $file failed" }
+
+          $p = Start-Process $path -Wait -PassThru -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/ALLUSERS'
+          if ($p.ExitCode) { throw "Installer exited with $($p.ExitCode)" }
+
+          $dir = Join-Path $env:ProgramFiles 'Inno Setup 7'
+          if (-not (Test-Path "$dir\ISCC.exe")) { throw "ISCC.exe not found in $dir" }
+          $dir | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+          & "$dir\ISCC.exe" --version
+
+      - name: 👷 Build
+        shell: cmd
+        run: cmake --workflow --preset windows-${{ env.BUILD_TYPE }}-ci
+        env:
+          BUILD_TYPE: ${{ inputs.event_name == 'pull_request' && 'relwithdebinfo' || 'release' }}
+
+      - name: 🧪 Test
+        uses: ./.github/actions/test-package
+        with:
+          packages_dir: build
+
+      - name: 📦 Upload
+        if: ${{ inputs.publish || inputs.event_name == 'pull_request' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ inputs.event_name == 'pull_request' && env.NAME || format('artifact-{0}', env.NAME) }}
+          path: |
+            build/Hyperion-*
+            !build/*.json
+        env:
+          NAME: ${{ format('windows_{0}', matrix.os.architecture) }}

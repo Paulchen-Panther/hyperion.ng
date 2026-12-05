@@ -10,25 +10,34 @@ if(ENABLE_MF)
 elseif(ENABLE_V4L2)
 	project(v4l2-grabber)
 	set(grabber_project V4L2)
+	set(V4L2GrabberDebug ${CMAKE_SOURCE_DIR}/include/grabber/video/v4l2/V4L2GrabberDebug.h)	
 endif()
 
-add_library(${PROJECT_NAME}
-	${CMAKE_SOURCE_DIR}/include/grabber/video/EncoderThread.h
-	${CMAKE_SOURCE_DIR}/include/grabber/video/VideoWrapper.h
-	${CMAKE_SOURCE_DIR}/libsrc/grabber/video/EncoderThread.cpp
-	${CMAKE_SOURCE_DIR}/libsrc/grabber/video/VideoWrapper.cpp
-	${CMAKE_SOURCE_DIR}/include/grabber/video/${${grabber_project}-grabber}/${grabber_project}Grabber.h
-	${CMAKE_SOURCE_DIR}/libsrc/grabber/video/${${grabber_project}-grabber}/${grabber_project}Grabber.cpp
-	${MediaFoundationSourceReaderCallBack}
-)
+if(ENABLE_V4L2 OR ENABLE_MF)
+	add_library(${PROJECT_NAME}
+		${CMAKE_SOURCE_DIR}/include/grabber/video/EncoderThread.h
+		${CMAKE_SOURCE_DIR}/include/grabber/video/VideoWrapper.h
+		${CMAKE_SOURCE_DIR}/libsrc/grabber/video/EncoderThread.cpp
+		${CMAKE_SOURCE_DIR}/libsrc/grabber/video/VideoWrapper.cpp
+		${CMAKE_SOURCE_DIR}/include/grabber/video/${${grabber_project}-grabber}/${grabber_project}Grabber.h
+		${CMAKE_SOURCE_DIR}/libsrc/grabber/video/${${grabber_project}-grabber}/${grabber_project}Grabber.cpp
+		${MediaFoundationSourceReaderCallBack}
+		${V4L2GrabberDebug}
+	)
 
-target_link_libraries(${PROJECT_NAME}
-	grabber-base
-)
+	target_link_libraries(${PROJECT_NAME} grabber-base)
 
-# Add Turbo JPEG library
-find_package(TurboJPEG)
-if(TurboJPEG_FOUND)
-	target_compile_definitions(${PROJECT_NAME} PRIVATE HAVE_TURBO_JPEG)
-	target_link_libraries(${PROJECT_NAME} turbojpeg)
+	if(ENABLE_MF AND USE_PRE_BUILT_DEPS)
+		set(TURBOJPEG_ROOT_DIR ${PRE_BUILT_DEPS_DIR})
+	endif()
+
+	find_package(TurboJPEG)
+	if(TurboJPEG_FOUND AND TARGET turbojpeg)
+		target_compile_definitions(${PROJECT_NAME} PRIVATE HAVE_TURBO_JPEG)
+		target_link_libraries(${PROJECT_NAME} turbojpeg)
+	else ()
+		message(STATUS "TurboJPEG library not found, MJPEG camera format won't work.")
+	endif()
 endif()
+
+

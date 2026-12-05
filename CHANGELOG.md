@@ -4,47 +4,360 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased](https://github.com/hyperion-project/hyperion.ng/compare/2.0.16...HEAD)
+## [Unreleased](https://github.com/hyperion-project/hyperion.ng/compare/2.2.1...HEAD)
 
-### Breaking
+### ⚠️ Breaking Changes
 
-**JSON-API**
-- Align JSON subscription update elements. `ledcolors-imagestream-update, ledcolors-ledstream-update, logmsg-update` now return data via `data` and not `result
+---
 
-### Added
+### ✨ Added
 
-- Support for ftdi chip based LED-devices with ws2812, sk6812 apa102 LED types (Many thanks to @nurikk) (#1746)
-- Support gaps on Matrix Layout (#1696)
-- Windows: Added a new grabber that uses the DXGI DDA (Desktop Duplication API). This has much better performance than the DX grabber as it does more of its work on the GPU.
+- V4L2/ImageResampler: add support for pixelformats YUV422P and NV21
+- New Juggler Effect
+- Support for **Robobloq** devices
+- Show OS Suspend/Screensaver/-locking support in the About screen
+- Color adjustment: Add configurable per-LED brightness hysteresis thresholds to help prevent flicker near black (#1968).
+- Serial-LED-Devices: Support to add devices via /dev/serial/by-id (#1511)
+- Wayland Screen Grabber and grabber app (xdg-desktop-portal ScreenCast and PipeWire), build option `ENABLE_WAYLAND` (#1096) _Thanks to @aleemont1_
+- Gamescope Screen Grabber (PipeWire), build option `ENABLE_GAMESCOPE` (#1096, #2033) _Thanks to @bhill00_
+- V4l2-Grabber app: Support to override brightness, contrast, saturation, hue controls via options, plus setting default controls (#2077)
+---
 
-**JSON-API**
-- New subscription support for event updates, i.e. `Suspend, Resume, Idle, idleResume, Restart, Quit`.
-- Support direct or multiple instance addressing via single requests (#809)
-- Support of `serverinfo` subcommands: `getInfo, subscribe, unsubscribe, getSubscriptions, getSubscriptionCommands`
-- [Overview](https://github.com/hyperion-project/hyperion.ng/blob/API_Auth/doc/development/JSON-API%20_Commands_Overview.md) of API commands and subscription updates
+### 🔧 Changed
 
-### Changed
+ - Windows - Provide more error details if the UI fails to start because the system proxy is enabled (#2005).
 
-- Fixed: Cross Site Scripting Vulnerability (CVE-2024-4174, CVE-2024-4175)
-- Fixed: hyperion-v4l2 taking screenshot failed (#1722)
-- Nanoleaf: Support new devices and do not restore ExtControl state
-- Workaround to address Web UI keeps forcing browser to download the html instead (#1692)
-- Fixed: Kodi Color Calibration, Refactor Wizards (#1674)
-- Fixed: Token Dialog not closing
-- Fixed: Philip Hue APIv2 support without Entertainment group defined (#1742)
+- **Fixes:**
+  - ImageProcessor - Correct swapped squared multicolor and unicolor mean dispatch in both processing overloads
+  - Windows DDA Grabber - Prevent image updates when mouse is moved. Provide a Warning on incompatible setting. (#2002)
+  - EffectModule - Reference Counting (Use-After-Free) bugs (#2010) - _Thanks to @wr-web_
+  - EffectEngine - Follow-up Python C-API null-pointer and stability fixes (#2011)
+  - EffectFileHandler - Path traversal vulnerability when saving user-defined effects (#2011)
+  - Effect scripts: Minor stability and style fixes in `pacman.py`, `traces.py`, `trails.py`(#2011)
+  - WebUI - Return a valid Content-Type for static assets to prevent module loading failures
+  - WebUI - Explain why a password change is blocked, including authorization failures and the need to change the default password before using the API
+  - MdnsBrowser compile errors when ENABLE_MDNS is false (#2024)
+  - LinearColorSmoothing - fix incorrect output interval calculation, fix handling for update frequency >= 1000Hz
+  - macOS Screen Capture - Do not take a one-shot screenshot per frame. Use a continuous ScreenCaptureKit stream instead, which is established once. This removes the per-frame shareable content enumeration (WindowServer/replayd CPU) and stops the Screen Recording indicator from flickering, which pinned the macOS Control Center close to 100% CPU (#2046, #2039, #1921)
+  - X11/XCB-Grabbers - fix that client leaks when repeatedly enabled/disabled (#2035)
+  - ImageToLedsMap - Pixel index was calculated wrong for images with detected borders (#2023)
+  - QHttpServer - Fix memory leak
+  - OS events - Lock/screensaver events were ignored when Hyperion runs without being a GUI application, although the session bus is available. The WebUI hid the lock options for every non-GUI Hyperion (#2062) - _Thanks to @aleemont1_
+  - macOS Signal Handler - Exit after a crash instead of hanging at 100% CPU. The stack trace parser assumed the glibc format and faulted on macOS traces
+  - V4l2-Grabber - Fix MJPEG support identification and show all supported formats in the help text dynamically (#2072)
 
-**JSON-API**
-- Refactored JSON-API to ensure consistent authorization behaviour across sessions and single requests with token authorization.
-- Provide additional error details with API responses, esp. on JSON parsing, validation or token errors.
-- Generate random TANs for every API request from the Hyperion UI
-- Fixed: Handling of IP4 addresses wrapped in IPv6 for external network connections-
+---
+### Technical
 
-### Removed
+- EffectEngine: Refactor Python C-extension module to reduce nesting depth and cognitive complexity.
+- EffectModule - Refactor and stabilising
+- EffectFileHandler: Refactor effect file management
+- EffectEngine: Added dedicated `hyperion.effect` debug logging category
+- Empty image consistency applied. 0×0 is now the canonical empty image; 1×1 is no longer treated as empty
+- ProviderRestAPI - Add error when failing to load Qt SSL
+- NetUtils: Improve handling when ENABLE_MDNS is false
+- Configure ccache or buildcache only if explicitly requested
+- Standalone grabber apps refactored to a shared Options/Cli/Traits template pattern and consolidated under `src/grabberapp/`
+- Fixed - docker-compile script, plus support private git package builds
+- Update Mbed TLS to v4.2.0, Update protobuf to v36.0,  HID-API to master (v0.16.0), libusb-cmake to v1.0.30-0, rpi_ws281x
+- macOS Screen Capture - The capture session scales the display down to the analysis resolution (GPU) instead of converting the full resolution frame on the CPU. In addition, the image is no longer re-sized to the configured capture size for every frame. Reduces Hyperion's CPU usage during screen capture by ~5x (#2046, #2039). Cropping and the 3D modes keep using the full resolution capture.
+- macOS bundle - Code signing identity is configurable via `MACOS_CODESIGN_IDENTITY` ('-' = ad-hoc). A stable identity keeps the macOS privacy permissions (e.g. Screen Recording) across rebuilds.
+- Housekeeping - GitHub builds
+- Script to validate translations files for common malformed placeholder/template tokens that may break the i18n parser
+- Update CodeQL runs to exclude external code, plus addressed CodeQL findings
+- Debug support - Annotate or crop the image with borders depending on the detected black borders
+- Debian 14 (Forky) armv6 builds are now supported (#2082)
+- Inno Setup 7 is now supported on Windows installer build
 
-**JSON-API**
-- Removed ability to enable/disable local admin authorization. All admin commands require authorization, i.e. `authorize-adminRequired` will always be `true`.
-- Removed `session-updates` subscription
-- `serverinfo/subscribe` element will be deprecated and replaced by corresponding subcommand
+## [2.2.1](https://github.com/hyperion-project/hyperion.ng/releases/tag/2.2.1) - 2026-04-06
+
+### ✨ Added
+
+- Art-Net - Add RGBW support
+- e1.31 - Add new RGBW white algorithm: **Custom white in Kelvins** (`sub_ktemp_white`). Subtracts a white component at a user-defined color temperature (1000–40000 K) from the RGB signal, allowing accurate RGBW conversion for white LEDs with a known color temperature.
+
+---
+
+### 🔧 Changed
+
+- **Fixes:**
+  - Art-Net device is limited to 108 DMX channels (36 RGB LEDs) instead of 512 channels (170 RGB LEDs)
+  - Image Effect trigger kills Hyperion (#1980)
+  - Nanoleaf UI error
+
+---
+
+### Technical
+
+- Fixed - Locally installed flatc/protoc compilers were not found
+- ProviderRestAPI - Handle QNetworkAccessManager as direct object
+- Update docker compile to reduce prerequisites and allow ninja build
+
+## [2.2.0](https://github.com/hyperion-project/hyperion.ng/releases/tag/2.2.0) - 2026-02-02
+
+### ⚠️ Breaking Changes
+
+- Align Hue Bridge processing to Philips' guidance on security, i.e. no self-signed certificates for orginal bridges
+
+---
+
+### ✨ Added
+
+- Support of RGBW in **e1.31** LED devices.
+- Support of RGBW in **WLED, UDP-DDP, UDP-RAW** LED devices.
+- HTTPS support for homeassistant LED devices (#1886)
+- Hue Bridge - Use https and certificates for all API calls, support Bridge Pro (V3)
+- Hue Bridge - Alternate certificate support
+- Linux: New DRM/KMS screen grabber with plane-based capture - not feature complete yet
+- Home Assistant: Dynamically set brightness for higher dynamic range (#1922)
+- Add DRM_FORMAT_RGB565 format to DRM frame grabber
+- Add standalone DRM grabber
+- Avoid queuing on image processing for output
+- Validation of RFC 4122 UUID (Universally Unique Identifier) elements and apply it e1.31 devices config screen
+
+---
+
+### 🔧 Changed
+
+  - Hue Bridge - Wizard updates to support bridge-ids, overall code refactoring
+  - USB Grabber - Default hardware control properties are now applied when a new USB grabber is selected (avoids black images)
+  - USB Grabber - Correct garbage default control values to avoid save issues (#1928)
+  - Windows DDA Grabber - Rewritten grabber internals for better performance & stability and fixed various issues, e.g. screen locking, -orientation handling (#1872), sleep (#1893)
+  - Amlogic grabber - Capture image in target size to avoid extra downscaling by CPU
+  - Web UI: Update panel title uses "Hyperion - <version>"; skip showing the "nightly" tag in releases list
+  - Screen grabbers: Commonized base with getDeviceName/getInputDeviceDetails; explicit constructors; improved error handling
+  - Framebuffer grabber: Internal cleanup, consistent device naming, safer mmap usage
+  - Logger internals: use smart pointers and clean-ups
+  - Align instance source settings for new instances with grabber enable state
+  - Forwarder: Clear remote priority 1 when the forwarding instance is stopped
+
+- **Fixes:**
+  - UI - Menu is not opened on small (mobile) screens
+  - UI - Language is not selectable (#1877)
+  - UI - Release were not shown on Update page
+  - UI - Fixes for input/format selection
+  - UI - Fix that gap-length could get negative
+  - UI - Systray Settings is not using the actual port (#1964)
+  - UI - Dashboard, wrap long version text
+  - UI - Non local network connection is dropped without providing a reason (#1970)
+  - CEC-Handler is not stopped  every instance started
+  - Qt-Grabber (Windows) does not apply pixel ratio (#1882) - _Thanks to @SolberLight_
+  - LED-devices are not retrying to establish connectivity, if supported by the device
+  - LED-devices are resolving IP-addresses for API and UDP two times in sequence
+  - LED-device updates queue up and let Hyperion crash (#1887)
+  - LED-device switch-off were not always executed during instance stopping
+  - LED-Device latchTime was not considered correctly
+  - LED-Device Adalight LightBerry APA102 Mode not working (#1961)
+  - Segfault when turning an LED instance off (#1903)
+  - Fix concurrent mDNS resolution (#1906) - _Thanks to @discordianfish_
+  - The color of the backlight threshold is green, not white/gray (#1899)
+  - Install - Ubuntu 25.10 unable to install due to libcec package (#1934)
+  - hyperion-remote/standalone grabbers cannot resolve local address (#1909)
+  - RAM Leak with hyperiond. Gbytes in a matter of days. (#1792)
+  - Memory Leak with new Hyperion 2.1.1 on Windows 11 (#1892)
+  - JSON-API: Instance Command without proper instances is using wrong instance ID
+  - Import 2.1.1 config via 2.1.2 UI fails validation (#1907)
+  - Memory/Image queuing issue when all instances are stopped but grabber is running
+  - Forwarder was not using the correct target instance IDs for JSON requests
+  - Flatbuffer/Protobuffer sources are not reconnected after (re)starting a hyperion instance
+  - Flatbuffer/Protobuffer breaks, if socket drops while sending a reply
+  - Adalight.ino changes due to FastLED update (#1942) _Thanks to @JackSwieper_
+  - mdnsBrowser is not stopped properly on shutdown
+  - ColorTypes are not correctly initialised to black
+  - WebSockets are not closed properly when stopping Hyperion
+  - Tracing is not initialized for hyperion remote executables
+  - DDA Grabber is entering permanent error state when elevated or policy deny DDA
+
+
+- **Refactors:**
+  - Fixed Image & ImageData and add debug logging (#1792, #1892)
+  - Aligned grabbers with reworked Image handling avoiding extra copies
+  - Moved Image & LEDData throttling to Callback, limit image size
+  - Streamlined LEDDevice code
+  - Removed unnecessary allocations. Recreate imageToLedColors only if a parameter changed
+  - JSON-API add resillance, e.g. reject instance cmds if no instance is running
+  - Logging/Tracing: Introduced qlogging categories to enable dynamic tracing, removed bespoke compile time tracing
+  - Handle singletons consistently
+  - Adressed Linter findings
+
+---
+
+### 🗑️ Removed
+
+  - Amlogic grabber - Removed support to grab DRM & FB-DEV, i.e.Kodi screens on will not be captued on CoreElec
+
+### Technical
+
+- Update mbedTLS to v3.6.4, Update flatbuffers to v25.9.23, Update rpi_ws281x library
+- Have vscode launch configurations working across OS
+- Ensure consistent build timestamp
+- Windows: added more granular stack tracing
+
+## [2.1.1](https://github.com/hyperion-project/hyperion.ng/compare/2.1.1...HEAD) - 2025-06-14
+
+### 🔧 Changed
+
+- **Fixes:**
+  - WebUI unreachable via IPv6 (#1871)
+  - Align install_pr script working with default Qt6 builds & show authentication failures (#1871)
+
+- **Build:**
+    - Added Debian Trixie to PR-builds for early testing
+
+## [2.1.0](https://github.com/hyperion-project/hyperion.ng/releases/tag/2.1.0) - 2025-06-12
+
+### ⚠️ Breaking Changes
+
+- Rename "-v" & "--verbose" options to "-i" & "--info to not overlap with version information
+
+#### JSON-API
+- Standardized subscription update elements: `ledcolors-imagestream-update`, `ledcolors-ledstream-update`, and `logmsg-update` now return data under `data` instead of `result`.
+- Global configuration elements are now separated from instance-specific ones.
+
+---
+
+### ✨ Added
+
+- **Windows:** Added a new grabber using **DXGI DDA (Desktop Duplication API)** for improved GPU-based performance. _Thanks to @davidsansome_ (#1745, #1753)
+- Support for **bottom-up image** handling using the MF grabber. _Thanks to @Thinner77_ (#1752)
+- Support for **FTDI** chip-based LED devices (`WS2812`, `SK6812`, `APA102`). _Thanks to @nurikk_ (#1746)
+- Support for **16-bit HD108 LEDs** via SPI. _Thanks to @FutureMan0_ (#1826)
+- Support for **HomeAssistant** devices (#1763)
+- Support for **Skydimo** devices
+- Support for new **Nanoleaf device types**
+- Support for **gaps in matrix layout** (#1696)
+- Support for **NV12 format** in Flat-Buffer image streams
+- Support for **SizeDecimation** in Flat-Buffer inputs
+- Support for **temperature adjustment** (#658)
+- Configurable **grabber inactivity detection** interval (#1740)
+- **Dominant color processing** across the full image, applied to all LEDs (#1853)
+- Selectable **source and target instances** in the forwarder
+- Import, export, and backup of **Hyperion's configuration** via UI, JSON-API, and CLI (`--importConfig`, `--exportConfig`) (#804)
+- Option to **force read-only mode** at startup (`--readonlyMode`)
+- **Effects:** Limit update rate to 200 Hz
+- **Systray:** Support for multiple instances
+- **UI:**
+  - Validation to ensure key ports do not overlap across editors/pages
+  - Enhanced error dialog with additional details
+  - LED preview displays the associated instance name
+- **HTTP Server:** Support for **Cross-Origin Resource Sharing (CORS)** (#1496)
+- **GitHub builds** Added Windows 11 on arm64 platform
+
+#### JSON-API
+- New event subscriptions: `Suspend`, `Resume`, `Idle`, `IdleResume`, `Restart`, `Quit`
+- Support for **direct/multi-instance addressing** within single requests (#809)
+- `serverinfo` subcommands: `getInfo`, `subscribe`, `unsubscribe`, `getSubscriptions`, `getSubscriptionCommands`
+  - [API Overview](https://api.hyperion-project.org/)
+- Query/save specific configuration items per instance
+- Update frequency limits:
+  - Images: 25 Hz
+  - Raw LED colors: 40 Hz
+  - LED device data: 200 Hz
+- Request **instance data** (e.g., image snapshots, LED colors). _Thanks to @xIronic_ (#1839)
+
+---
+
+### 🔧 Changed
+
+- Instances no longer depend on the first instance; any can be created, started, stopped, or removed independently.
+
+- **Security Fixes:**
+  - Fixed Cross-Site Scripting (XSS) vulnerabilities (CVE-2024-4174, CVE-2024-4175)
+  - Added detailed logs for "Trust on first use" certificates, especially when a certificate can't be stored
+
+- **Fixes:**
+  - Broken links in README. _Thanks to @blueicehaller_ (#1780)
+  - RGB24/BGR24 cleanup. _Thanks to @Thinner77_ (#1748, #1749)
+  - Clarifying comments in MF grabber. _Thanks to @Thinner77_ (#1754)
+  - Nanoleaf LED strip overlap error. _Thanks to @geekykayaker_ (#1844)
+  - Philips Hue APIv2 support without Entertainment group (#1742)
+  - `hyperion-v4l2` screenshot failures (#1722)
+  - Token dialog not closing
+  - Kodi color calibration and wizard refactor (#1674)
+  - Forwarding to custom targets (#1713)
+  - Screen capture error (#1824)
+  - Python 3.12 crash fixes (#1747)
+  - UI LED buffer/layout sync issues
+  - Last effect event not cleared in source overview
+  - Smoothing issues (#1863)
+  - Crash when switching display managers (XCB/X11 to Wayland)
+  - Effect not suspended when instance is stopped (#1586)
+  - Background effect incorrectly starts when instance is disabled
+  - Incorrect target directory built during effect export
+  - Removed stale `_logger` object
+  - Windows: improper use of “/dev/null”
+  - Fragmented HTTP headers causing "incorrect HTTP headers" error (#1688)
+  - Misleading "Access Denied" message; disabled "Identify" for the same serial device type (#1737)
+
+- **Web UI:**
+  - Workaround that Content type is wrongly resoved (#1692)
+  - Sorted instance lists; active instances are now highlighted in dropdowns
+
+- **Networking/UI:**
+  - Replaced custom WebSocket implementation with `QWebSockets` (#1816, #1448, #1247, #1130)
+  - Fixed mDNS browser deadlock by moving it to a dedicated thread
+
+- **Platform-Specific:**
+  - **macOS:** Use `ScreenCaptureKit` on macOS 15+
+  - Standalone grabber no longer captures without a connected remote host
+
+- **Layout:**
+  - Removed maximum LED limit from matrix layout schema to match UI (#1804)
+
+- **Refactors:**
+  - ImageResampler improvements. _Thanks to @Thinner77_ (#1744)
+  - Corrected confusing `_noSignalDetected` logic. _Thanks to @Thinner77_ (#1731)
+  - Removed unused libraries for Amlogic. _Thanks to @Portisch_ (#1725)
+  - GrabberWrapper constructors (#1714)
+  - Database access and validation/migration on startup
+  - Forwarder cleanup
+  - Flatbuffer client/connection handling
+  - Decoupled effect definitions from instances
+  - Decoupled WebServer from SSDP handler
+  - Python effects: support parallel processing (Python 3.12)
+  - Corrected threads' affinity
+  - Use of smart pointers
+  - UI code streamlining
+  - Improved `install_pr` script
+  - Replaced exceptions by signaling errors in main program and standalone grabbers
+  - Enhanced resilience and error handling
+
+  - **Build:**
+    - Updated **CompileHowto for macOS**. _Thanks to @Rastafabisch_ (#1757)
+    - Added missing `ENABLE_MDNS`. _Thanks to @Links2004_ (#1711)
+    - Build system now uses **pre-built dependencies** to reduce resource usage
+    - Introduced **CMakePresets** and a **CMakeUserPresets** template
+    - GitHub Windows, Pull request artifacts are built with RelWithDebInfo (#1865 )
+
+#### JSON-API
+- Consistent token authorization across sessions and single requests
+- Improved error messages (e.g., JSON parsing, token issues)
+- Random TAN generation per API request (from UI)
+- Configuration requests no longer require a running instance
+- Commands are ignored during shutdown
+- Fixed IPv4-in-IPv6 handling for external connections
+- Fixed admin authentication token validation (#1251)
+- Fixed error on missing effects in builds
+- Corrected mapping type for running instances
+
+---
+
+### 🗑️ Removed
+
+#### JSON-API
+- Removed the ability to disable local admin authorization
+  - `authorize-adminRequired` is now always `true`
+- Removed: `session-updates` subscription
+- Deprecated: `serverinfo/subscribe`
+  - Use `subscribe` / `unsubscribe` subcommands instead
+- Deprecated: DirectX grabber in favour of the new DXGI DDA grabber
+- Removed "-c" console option on Windows. Hyperion can be started via terminal to get the required console output
+
+#### Builds
+-  Removed builds for following operating system LTS or software component versions, as they are End-of-Life and do not receive maintenance nor security updates any longer
+    - Debian Buster
+    - Ubuntu Focal Fossa (20.04)
+    - Qt5
 
 ## [2.0.16](https://github.com/hyperion-project/hyperion.ng/releases/tag/2.0.16) - 2024-01
 
@@ -737,4 +1050,3 @@ If you used a `.deb` package please uninstall it before you upgrade
 ## [2.0.0-alpha.1](https://github.com/hyperion-project/hyperion.ng/releases/tag/2.0.0-alpha.1) - 2020-02-16
 ### Added
 - Initial Release
-

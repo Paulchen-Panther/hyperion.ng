@@ -14,6 +14,8 @@
 // Local Hyperion includes
 #include "BlackBorderDetector.h"
 
+class Hyperion;
+
 namespace hyperion
 {
 	///
@@ -24,12 +26,8 @@ namespace hyperion
 	{
 		Q_OBJECT
 	public:
-		BlackBorderProcessor(quint8 instanceIndex, QObject* parent);
-
-		///
-		/// Disables the detector, if the black-border service is not available
-		///
-		void setServiceUnavailable();
+		BlackBorderProcessor(const QSharedPointer<Hyperion>& hyperionInstance, QObject* parent = nullptr);
+		~BlackBorderProcessor() override;
 
 		///
 		/// Return the current (detected) border
@@ -68,6 +66,8 @@ namespace hyperion
 		template <typename Pixel_T>
 		bool process(const Image<Pixel_T> & image)
 		{
+			qCDebug(image_track) << "Image [" << image.id() << "]";
+
 			// get the border for the single image
 			BlackBorder imageBorder;
 			imageBorder.horizontalSize = 0;
@@ -102,7 +102,7 @@ namespace hyperion
 			const bool borderUpdated = updateBorder(imageBorder);
 			return borderUpdated;
 		}
-	public slots:
+	private slots:
 		///
 		/// @brief Handle settings update from Hyperion Settingsmanager emit or this constructor
 		/// @param type   settingType from enum
@@ -115,15 +115,12 @@ namespace hyperion
 		///
 		void handleCompStateChangeRequest(hyperion::Components component, bool enable);
 
-	signals:
-		///
-		/// @brief Emitted when the processor changes the state of the black-border component
-		///
-		void componentStateChanged(hyperion::Components component, bool enabled);
-
 	private:
-		/// Hyperion instance index, used for logging
-		quint8 _instanceIndex;
+		/// Hyperion instance
+		QWeakPointer<Hyperion> _hyperionWeak;
+		
+		/// Logger instance
+		QSharedPointer<Logger> _log;
 
 		///
 		/// Updates the current border based on the newly detected border. Returns true if the

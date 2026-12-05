@@ -1,7 +1,8 @@
 // Local-Hyperion includes
 #include "ProviderRestApi.h"
 
-// Qt includes
+#include <chrono>
+
 #include <QObject>
 #include <QEventLoop>
 #include <QNetworkReply>
@@ -16,40 +17,33 @@
 
 #include <QSslSocket>
 
-//std includes
-#include <iostream>
-#include <chrono>
+Q_LOGGING_CATEGORY(restapi_msg_request, "hyperion.restapi.msg.request");
+Q_LOGGING_CATEGORY(restapi_msg_reply_success, "hyperion.restapi.msg.reply.success");
+Q_LOGGING_CATEGORY(restapi_msg_reply_error, "hyperion.restapi.msg.reply.error");
 
 // Constants
 namespace {
 
 const QChar ONE_SLASH = '/';
 
-enum HttpStatusCode {
-	NoContent    = 204,
-	BadRequest   = 400,
-	UnAuthorized = 401,
-	Forbidden    = 403,
-	NotFound     = 404,
-	TooManyRequests = 429
-};
-
 } //End of constants
 
 ProviderRestApi::ProviderRestApi(const QString& scheme, const QString& host, int port, const QString& basePath)
 	: _log(Logger::getInstance("LEDDEVICE"))
-	, _networkManager(nullptr)
+	, _networkManager(new QNetworkAccessManager())
 	, _requestTimeout(DEFAULT_REST_TIMEOUT)
-	,_isSeflSignedCertificateAccpeted(false)
+	, _isSelfSignedCertificateAccepted(false)
 {
-	_networkManager = new QNetworkAccessManager();
-#if (QT_VERSION >= QT_VERSION_CHECK(5, 9, 0))
-	_networkManager->setRedirectPolicy(QNetworkRequest::NoLessSafeRedirectPolicy);
-#endif
+	TRACK_SCOPE();
+
 	_apiUrl.setScheme(scheme);
 	_apiUrl.setHost(host);
 	_apiUrl.setPort(port);
 	_basePath = basePath;
+
+#if (QT_VERSION >= QT_VERSION_CHECK(5, 9, 0))
+	_networkManager->setRedirectPolicy(QNetworkRequest::NoLessSafeRedirectPolicy);
+#endif
 }
 
 ProviderRestApi::ProviderRestApi(const QString& scheme, const QString& host, int port)
@@ -66,7 +60,7 @@ ProviderRestApi::ProviderRestApi()
 
 ProviderRestApi::~ProviderRestApi()
 {
-	delete _networkManager;
+	TRACK_SCOPE();
 }
 
 void ProviderRestApi::setScheme(const QString& scheme)
@@ -227,11 +221,18 @@ httpResponse ProviderRestApi::executeOperation(QNetworkAccessManager::Operation 
 	request.setUrl(url);
 	request.setOriginatingObject(this);
 
-#if (QT_VERSION >= QT_VERSION_CHECK(5, 15, 0))
-	_networkManager->setTransferTimeout(_requestTimeout.count());
+#ifndef QT_NO_SSL
+	if (!_caCertificates.isEmpty() && url.scheme().compare("https", Qt::CaseInsensitive) == 0)
+	{
+		request.setSslConfiguration(_requestSslConfiguration);
+	}
 #endif
 
-	QDateTime start = QDateTime::currentDateTime();
+#if (QT_VERSION >= QT_VERSION_CHECK(5, 15, 0))
+	_networkManager->setTransferTimeout(static_cast<int>(_requestTimeout.count()));
+#endif
+
+	QDateTime const start = QDateTime::currentDateTime();
 	QString opCode;
 	QNetworkReply* reply;
 
@@ -259,105 +260,133 @@ httpResponse ProviderRestApi::executeOperation(QNetworkAccessManager::Operation 
 
 	// Connect requestFinished signal to quit slot of the loop.
 	QEventLoop loop;
-	QEventLoop::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
+	QObject::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
 
 #if (QT_VERSION < QT_VERSION_CHECK(5, 15, 0))
 	ReplyTimeout* timeout = ReplyTimeout::set(reply, _requestTimeout.count());
 #endif
-
+	
 	// Go into the loop until the request is finished.
 	loop.exec();
-	QDateTime end = QDateTime::currentDateTime();
+	QDateTime const end = QDateTime::currentDateTime();
 
+	TRACK_SCOPE_SUBCOMPONENT_CATEGORY(restapi_msg_request) << "[" << url.toString() << "]," << opCode << "[" << body << "]";
 	httpResponse response = (reply->operation() == operation) ? getResponse(reply) : httpResponse();
 
 	Debug(_log, "%s took %lldms, HTTP %d: [%s] [%s]", QSTRING_CSTR(opCode), start.msecsTo(end), response.getHttpStatusCode(), QSTRING_CSTR(url.toString()), body.constData());
+	if (response.error())
+	{
+		TRACK_SCOPE_SUBCOMPONENT_CATEGORY(restapi_msg_reply_error) << opCode << "took" << start.msecsTo(end) << "ms, Error: " << response.getErrorReason() << ", Response:" << response.getBody().toJson(QJsonDocument::Compact);
+		Debug(_log, "Error reason: %s, Response: %s", QSTRING_CSTR(response.getErrorReason()), response.getBody().toJson(QJsonDocument::Compact).constData());
+	}
+	else
+	{
+		TRACK_SCOPE_SUBCOMPONENT_CATEGORY(restapi_msg_reply_success) << opCode << "took" << start.msecsTo(end) << "ms, Result [" << static_cast<int>(response.getHttpStatusCode()) << "], Response:" << response.getBody().toJson(QJsonDocument::Compact);
+	}
 
 	// Free space.
 	reply->deleteLater();
 
 	return response;
 }
+namespace {
+QString getReplyErrorReason(QNetworkReply* const& reply, const httpResponse& response)
+{
+	auto const httpStatusCode = response.getHttpStatusCode();
 
-httpResponse ProviderRestApi::getResponse(QNetworkReply* const& reply)
+	//Handle non HTTP network errors
+	if (reply->error() != QNetworkReply::NoError && httpStatusCode == HttpStatusCode::Undefined)
+	{
+		if (reply->error() == QNetworkReply::OperationCanceledError || reply->error() == QNetworkReply::TimeoutError)
+		{
+			return "Network request timeout error";
+		}
+
+		return reply->errorString();
+	}
+
+	if (httpStatusCode != HttpStatusCode::NoContent) {
+		QString const httpReason = reply->attribute(QNetworkRequest::HttpReasonPhraseAttribute).toString();
+		QString advise;
+		switch ( httpStatusCode ) {
+		case HttpStatusCode::BadRequest:
+			advise = "Check Request Body";
+			break;
+		case HttpStatusCode::UnAuthorized:
+			advise = "Check Authorization Token (API Key)";
+			break;
+		case HttpStatusCode::Forbidden:
+			advise = "No permission to access the given resource";
+			break;
+		case HttpStatusCode::NotFound:
+			advise = "Check Resource given";
+			break;
+		case HttpStatusCode::TooManyRequests:
+		{
+			QString const retryAfterTime = response.getHeader("Retry-After");
+			if (!retryAfterTime.isEmpty())
+			{
+				advise = "Retry-After: " + response.getHeader("Retry-After");
+			}
+		}
+		break;
+		default:
+			advise = httpReason;
+			break;
+		}
+		return QString ("[%1 %2] - %3").arg(static_cast<int>(httpStatusCode)).arg(httpReason, advise);
+	}
+	return reply->errorString();
+}
+}
+
+httpResponse ProviderRestApi::getResponse(QNetworkReply* const& reply) const
 {
 	httpResponse response;
 
-	HttpStatusCode httpStatusCode = static_cast<HttpStatusCode>(reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt());
+	if (reply == nullptr)
+	{
+		response.setError(true);
+		response.setErrorReason("Reply is null");
+		return response;
+	}
+
+	auto httpStatusCode {HttpStatusCode::Undefined};
+	auto const statusCode = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute);
+	if ( statusCode.isValid() )
+	{
+		httpStatusCode = static_cast<HttpStatusCode>(statusCode.toInt());
+	}
+
 	response.setHttpStatusCode(httpStatusCode);
 	response.setNetworkReplyError(reply->error());
 	response.setHeaders(reply->rawHeaderPairs());
 
-	if (reply->error() == QNetworkReply::NoError)
+	QByteArray const replyData = reply->readAll();
+	if (!replyData.isEmpty())
 	{
-		QByteArray replyData = reply->readAll();
-		if (!replyData.isEmpty())
-		{
-			QJsonParseError error;
-			QJsonDocument jsonDoc = QJsonDocument::fromJson(replyData, &error);
+		QJsonParseError error;
+		QJsonDocument const jsonDoc = QJsonDocument::fromJson(replyData, &error);
 
-			if (error.error != QJsonParseError::NoError)
-			{
-				//Received not valid JSON response
-				response.setError(true);
-				response.setErrorReason(error.errorString());
-			}
-			else
-			{
-				response.setBody(jsonDoc);
-			}
+		if (error.error != QJsonParseError::NoError)
+		{
+			//Received not valid JSON response
+			response.setError(true);
+			response.setErrorReason(error.errorString());
 		}
 		else
-		{	// Create valid body which is empty
-			response.setBody(QJsonDocument());
+		{
+			response.setBody(jsonDoc);
 		}
 	}
 	else
-	{
-		QString errorReason;
-		if (reply->error() == QNetworkReply::OperationCanceledError)
-		{
-			errorReason = "Network request timeout error";
-		}
-		else
-		{
-			if (httpStatusCode > 0) {
-				QString httpReason = reply->attribute(QNetworkRequest::HttpReasonPhraseAttribute).toString();
-				QString advise;
-				switch ( httpStatusCode ) {
-				case HttpStatusCode::BadRequest:
-					advise = "Check Request Body";
-					break;
-				case HttpStatusCode::UnAuthorized:
-					advise = "Check Authorization Token (API Key)";
-					break;
-				case HttpStatusCode::Forbidden:
-					advise = "No permission to access the given resource";
-					break;
-				case HttpStatusCode::NotFound:
-					advise = "Check Resource given";
-					break;
-				case HttpStatusCode::TooManyRequests:
-				{
-					QString retryAfterTime = response.getHeader("Retry-After");
-					if (!retryAfterTime.isEmpty())
-					{
-						advise = "Retry-After: " + response.getHeader("Retry-After");
-					}
-				}
-				break;
-				default:
-					advise = httpReason;
-					break;
-				}
-				errorReason = QString ("[%3 %4] - %5").arg(httpStatusCode).arg(httpReason, advise);
-			}
-			else
-			{
-				errorReason = reply->errorString();
-			}
-		}
+	{	// Create valid body which is empty
+		response.setBody(QJsonDocument());
+	}
 
+	if (reply->error() != QNetworkReply::NoError)
+	{
+		QString errorReason = getReplyErrorReason(reply, response);
 		response.setError(true);
 		response.setErrorReason(errorReason);
 	}
@@ -366,7 +395,7 @@ httpResponse ProviderRestApi::getResponse(QNetworkReply* const& reply)
 
 void ProviderRestApi::setHeader(QNetworkRequest::KnownHeaders header, const QVariant& value)
 {
-	QVariant headerValue = _networkRequestHeaders.header(header);
+	QVariant const headerValue = _networkRequestHeaders.header(header);
 	if (headerValue.isNull())
 	{
 		_networkRequestHeaders.setHeader(header, value);
@@ -388,54 +417,78 @@ void ProviderRestApi::setHeader(const QByteArray &headerName, const QByteArray &
 void httpResponse::setHeaders(const QList<QNetworkReply::RawHeaderPair>& pairs)
 {
 	_responseHeaders.clear();
-	for (const auto &item: pairs)
+	for (const auto& [key, value] : pairs)
 	{
-		_responseHeaders[item.first] = item.second;
+		_responseHeaders[key] = value;
 	}
 }
 
-QByteArray httpResponse::getHeader(const QByteArray header) const
+QByteArray httpResponse::getHeader(const QByteArray& header) const
 {
 	return _responseHeaders.value(header);
 }
 
 bool ProviderRestApi::setCaCertificate(const QString& caFileName)
 {
-	bool rc {false};
-	/// Add our own CA to the default SSL configuration
-	QSslConfiguration configuration = QSslConfiguration::defaultConfiguration();
+#ifndef QT_NO_SSL
+	if (!QSslSocket::supportsSsl())
+	{
+		QString buildVersion = QSslSocket::sslLibraryBuildVersionString();
+		QString runtimeVersion = QSslSocket::sslLibraryVersionString();
+
+        if (buildVersion.isEmpty())
+        {
+            buildVersion = QStringLiteral("not available");
+        }
+
+        if (runtimeVersion.isEmpty())
+        {
+            runtimeVersion = QStringLiteral("not available");
+        }
+
+		Error(_log, "SSL support is compiled into Qt, but the underlying SSL libraries failed to load at runtime. "
+		            "Built against: \"%s\", runtime version: \"%s\".",
+		            QSTRING_CSTR(buildVersion),
+		            QSTRING_CSTR(runtimeVersion));
+		return false;
+	}
+#else
+	Error(_log, "SSL support is entirely disabled in this build of Qt (QT_NO_SSL is defined).");
+	return false;
+#endif
 
 	QFile caFile (caFileName);
 	if (!caFile.open(QIODevice::ReadOnly))
 	{
-		Error(_log,"Unable to open CA-Certificate file: %s", QSTRING_CSTR(caFileName));
+		Error(_log, "Unable to open CA-Certificate file: %s", QSTRING_CSTR(caFileName));
 		return false;
 	}
 
-	QSslCertificate cert (&caFile);
+	// Load all PEM certificates from the bundle (handles concatenated/multi-cert bundles)
+	QList<QSslCertificate> newCerts = QSslCertificate::fromDevice(&caFile, QSsl::Pem);
 	caFile.close();
 
-	QList<QSslCertificate> allowedCAs;
-	allowedCAs << cert;
-	configuration.setCaCertificates(allowedCAs);
-
-	QSslConfiguration::setDefaultConfiguration(configuration);
-
-#ifndef QT_NO_SSL
-	if (QSslSocket::supportsSsl())
+	if (newCerts.isEmpty())
 	{
-		QObject::connect( _networkManager, &QNetworkAccessManager::sslErrors, this, &ProviderRestApi::onSslErrors, Qt::UniqueConnection );
-		_networkManager->connectToHostEncrypted(_apiUrl.host(), _apiUrl.port(), configuration);
-		rc = true;
+		Error(_log, "The file %s does not contain any valid SSL certificates", QSTRING_CSTR(caFileName));
+		return false;
 	}
-#endif
 
-	return rc;
+	_caCertificates = newCerts;
+
+	_requestSslConfiguration = QSslConfiguration::defaultConfiguration();
+	QList<QSslCertificate> allowedCAs = _requestSslConfiguration.caCertificates();
+	allowedCAs.append(_caCertificates);
+	_requestSslConfiguration.setCaCertificates(allowedCAs);
+
+	// Use Qt::UniqueConnection to prevent duplicate signal connections on repeated calls
+	QObject::connect( _networkManager.get(), &QNetworkAccessManager::sslErrors, this, &ProviderRestApi::onSslErrors, Qt::UniqueConnection );
+	return true;
 }
 
 void ProviderRestApi::acceptSelfSignedCertificates(bool isAccepted)
 {
-	_isSeflSignedCertificateAccpeted = isAccepted;
+	_isSelfSignedCertificateAccepted = isAccepted;
 }
 
 void ProviderRestApi::setAlternateServerIdentity(const QString& serverIdentity)
@@ -453,8 +506,8 @@ bool ProviderRestApi::checkServerIdentity(const QSslConfiguration& sslConfig) co
 	bool isServerIdentified {false};
 
 	// Perform common name validation
-	QSslCertificate serverCertificate = sslConfig.peerCertificate();
-	QStringList commonName = serverCertificate.subjectInfo(QSslCertificate::CommonName);
+	QSslCertificate const serverCertificate = sslConfig.peerCertificate();
+	QStringList const commonName = serverCertificate.subjectInfo(QSslCertificate::CommonName);
 	if ( commonName.contains(getAlternateServerIdentity(), Qt::CaseInsensitive) )
 	{
 		isServerIdentified = true;
@@ -467,27 +520,36 @@ bool ProviderRestApi::matchesPinnedCertificate(const QSslCertificate& certificat
 {
 	bool isMatching {false};
 
-	QList certificateInfos = certificate.subjectInfo(QSslCertificate::CommonName);
+	QList const certificateInfos = certificate.subjectInfo(QSslCertificate::CommonName);
 
 	if (certificateInfos.isEmpty())
 	{
 		return false;
 	}
-	QString identifier = certificateInfos.constFirst();
+	QString const& identifier = certificateInfos.constFirst();
+	QString const appDataDir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+	QString const certDir = appDataDir + "/certificates";
 
-	QString appDataDir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
-	QString certDir = appDataDir + "/certificates";
-	QDir().mkpath(certDir);
+	Debug (_log,"Directory used for pinned certificates: %s", QSTRING_CSTR(certDir));
 
-	QString filePath(certDir + "/" + identifier + ".pem");
+	bool const isMkPath = QDir().mkpath(certDir);
+	if (!isMkPath)
+	{
+		Error (_log,"Failed to create directory \"%s\" to store pinned certificates. 'Trust on first use' is rejected.", QSTRING_CSTR(certDir));
+		return false;
+	}
+
+	QString const fileName(identifier + ".pem");
+	QString const filePath(certDir + "/" + fileName);
 	QFile file(filePath);
+
 	if (file.open(QIODevice::ReadOnly))
 	{
-		QList certificates = QSslCertificate::fromDevice(&file, QSsl::Pem);
+		QList const certificates = QSslCertificate::fromDevice(&file, QSsl::Pem);
 		if (!certificates.isEmpty())
 		{
-			Debug (_log,"First used certificate loaded successfully");
-			QSslCertificate pinnedeCertificate = certificates.constFirst();
+			Debug (_log,"First used certificate \"%s\" loaded successfully", QSTRING_CSTR(fileName));
+			QSslCertificate const& pinnedeCertificate = certificates.constFirst();
 			if (pinnedeCertificate == certificate)
 			{
 				isMatching = true;
@@ -503,8 +565,8 @@ bool ProviderRestApi::matchesPinnedCertificate(const QSslCertificate& certificat
 	{
 		if (file.open(QIODevice::WriteOnly))
 		{
-			QByteArray pemData = certificate.toPem();
-			qint64 bytesWritten = file.write(pemData);
+			QByteArray const pemData = certificate.toPem();
+			qint64 const bytesWritten = file.write(pemData);
 			if (bytesWritten == pemData.size())
 			{
 				Debug (_log,"First used certificate saved to file: %s", QSTRING_CSTR(filePath));
@@ -520,47 +582,44 @@ bool ProviderRestApi::matchesPinnedCertificate(const QSslCertificate& certificat
 	return isMatching;
 }
 
+bool ProviderRestApi::handleSslError(const QSslError& error, const QSslConfiguration& sslConfig)
+{
+	switch (error.error())
+	{
+		case QSslError::HostNameMismatch:
+			if (checkServerIdentity(sslConfig))
+			{
+				return true;
+			}
+			break;
+		case QSslError::SelfSignedCertificate:
+			if (_isSelfSignedCertificateAccepted)
+			{
+				const QSslCertificate& certificate = error.certificate();
+				if (matchesPinnedCertificate(certificate))
+				{
+					Debug(_log, "'Trust on first use' - Certificate received matches pinned certificate");
+					return true;
+				}
+				Error(_log, "'Trust on first use' - Certificate received does not match pinned certificate");
+			}
+			break;
+		default:
+			break;
+	}
+
+	Debug(_log, "SSL Error occured: [%d] %s ", error.error(), QSTRING_CSTR(error.errorString()));
+	return false;
+}
+
 void ProviderRestApi::onSslErrors(QNetworkReply* reply, const QList<QSslError>& errors)
 {
 	int ignoredErrorCount {0};
 	for (const QSslError &error : errors)
 	{
-		bool ignoreSslError{false};
-
-		switch (error.error()) {
-		case QSslError::HostNameMismatch :
-			if (checkServerIdentity(reply->sslConfiguration()) )
-			{
-				ignoreSslError = true;
-			}
-			break;
-		case QSslError::SelfSignedCertificate :
-		if (_isSeflSignedCertificateAccpeted)
-		{
-			// Get the peer certificate associated with the error
-			QSslCertificate certificate = error.certificate();
-			if (matchesPinnedCertificate(certificate))
-			{
-				Debug (_log,"'Trust on first use' - Certificate received matches pinned certificate");
-				ignoreSslError = true;
-			}
-			else
-			{
-				Error (_log,"'Trust on first use' - Certificate received does not match pinned certificate");
-			}
-		}
-		break;
-		default:
-			break;
-		}
-
-		if (ignoreSslError)
+		if (handleSslError(error, reply->sslConfiguration()))
 		{
 			++ignoredErrorCount;
-		}
-		else
-		{
-			Debug (_log,"SSL Error occured: [%d] %s ",error.error(), QSTRING_CSTR(error.errorString()));
 		}
 	}
 

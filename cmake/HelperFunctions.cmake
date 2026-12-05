@@ -1,3 +1,5 @@
+include_guard(GLOBAL)
+
 # Extract Major.Minor.Patch.Pre version from string
 function(SetVersionNumber PREFIX VERSION_STRING)
 	string(REGEX MATCHALL "[0-9]+|-([A-Za-z0-9_.]+)" VERSION_PARTS ${VERSION_STRING})
@@ -28,7 +30,7 @@ endfunction()
 # Determine the current Platform and put the result into the OUTPUT var
 function(DeterminePlatform OUTPUT)
 	set(_output "")
-	if(CMAKE_HOST_APPLE)
+	if(CMAKE_SYSTEM_NAME MATCHES "Darwin")
 		set(_output "osx")
 	elseif (WIN32)
 		set(_output "windows")
@@ -69,13 +71,14 @@ function(get_build_interface_include_directory)
 	endif()
 
 	set(_output "")
-	get_target_property(_output ${arg_TARGET} INTERFACE_INCLUDE_DIRECTORIES)
-	foreach(include ${_output})
+	get_target_property(_target_includes ${arg_TARGET} INTERFACE_INCLUDE_DIRECTORIES)
+	foreach(include ${_target_includes})
 		if(include MATCHES "\\$<BUILD_INTERFACE:([^,>]+)>")
-			set(_output "${CMAKE_MATCH_1}")
+			list(APPEND _output "${CMAKE_MATCH_1}")
+		else()
+			list(APPEND _output "${include}")
 		endif()
 	endforeach()
 
 	set(${arg_OUTPUT} "${_output}" PARENT_SCOPE)
 endfunction()
-

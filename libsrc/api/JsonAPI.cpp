@@ -1,6 +1,4 @@
-// project includes
 #include <api/JsonAPI.h>
-#include <api/JsonInfo.h>
 
 // Qt includes
 #include <QResource>
@@ -13,6 +11,11 @@
 #include <QMultiMap>
 #include <QRegularExpression>
 #include <QStringList>
+#include <QEventLoop>
+
+// project includes
+#include "hyperion/SettingsManager.h"
+#include <api/JsonInfo.h>
 
 // hyperion includes
 #include <leddevice/LedDeviceWrapper.h>
@@ -24,11 +27,14 @@
 #include <utils/WeakConnect.h>
 #include <events/EventEnum.h>
 
+#include <utils/GlobalSignals.h>
 #include <utils/jsonschema/QJsonFactory.h>
 #include <utils/jsonschema/QJsonSchemaChecker.h>
 #include <utils/ColorSys.h>
+#include <utils/KelvinToRgb.h>
 #include <utils/Process.h>
 #include <utils/JsonUtils.h>
+#include <effectengine/EffectFileHandler.h>
 
 // ledmapping int <> string transform methods
 #include <hyperion/ImageProcessor.h>
@@ -39,6 +45,7 @@
 
 // auth manager
 #include <hyperion/AuthManager.h>
+#include <db/DBConfigManager.h>
 
 #ifdef ENABLE_MDNS
 // mDNS discover
@@ -52,12 +59,20 @@
 #include <chrono>
 #include <utility>
 
+Q_LOGGING_CATEGORY(api_msg_request, "hyperion.api.msg.request");
+Q_LOGGING_CATEGORY(api_msg_reply_success, "hyperion.api.msg.reply.success");
+Q_LOGGING_CATEGORY(api_msg_reply_error, "hyperion.api.msg.reply.error");
+Q_LOGGING_CATEGORY(api_msg_new, "hyperion.api.msg.new");
+Q_LOGGING_CATEGORY(api_inputsource, "hyperion.api.inputsource");
+Q_LOGGING_CATEGORY(api_leddevice, "hyperion.api.leddevice");
+
 using namespace hyperion;
 
 // Constants
 namespace {
 
 constexpr std::chrono::milliseconds NEW_TOKEN_REQUEST_TIMEOUT{ 180000 };
+constexpr std::chrono::milliseconds LED_DATA_TIMEOUT { 1000 };
 
 const char TOKEN_TAG[] = "token";
 constexpr int TOKEN_TAG_LENGTH = sizeof(TOKEN_TAG) - 1;
@@ -67,19 +82,45 @@ constexpr int BEARER_TOKEN_TAG_LENGTH = sizeof(BEARER_TOKEN_TAG) - 1;
 const int MIN_PASSWORD_LENGTH = 8;
 const int APP_TOKEN_LENGTH = 36;
 
-const bool verbose = false;
+const char SETTINGS_UI_SCHEMA_FILE[] = ":/schema-settings-ui.json";
 }
 
-JsonAPI::JsonAPI(QString peerAddress, Logger *log, bool localConnection, QObject *parent, bool noListener)
+JsonAPI::JsonAPI(QString peerAddress, QSharedPointer<Logger> log, bool localConnection, bool noListener)
+	: JsonAPI(peerAddress, log, localConnection, nullptr, noListener)
+{
+}
+
+JsonAPI::JsonAPI(QString peerAddress, QSharedPointer<Logger> log, bool localConnection, QObject *parent, bool noListener)
 	: API(log, localConnection, parent)
 	,_noListener(noListener)
 	,_peerAddress (std::move(peerAddress))
 	,_jsonCB (nullptr)
+	,_isServiceAvailable(false)
 {
+	TRACK_SCOPE();
 	Q_INIT_RESOURCE(JSONRPC_schemas);
 
 	qRegisterMetaType<Event>("Event");
+
+	connect(EventHandler::getInstance().data(), &EventHandler::signalEvent, this, [log, this](const Event &event) {
+		if (event == Event::Quit)
+		{
+			_isServiceAvailable = false;
+			Info(log, "JSON-API service stopped");
+		}
+	});
+
 	_jsonCB = QSharedPointer<JsonCallbacks>(new JsonCallbacks( _log, _peerAddress, parent));
+}
+
+JsonAPI::~JsonAPI()
+{
+	TRACK_SCOPE();
+}
+
+QSharedPointer<JsonCallbacks> JsonAPI::getCallBack() const
+{
+	return _jsonCB;
 }
 
 void JsonAPI::initialize()
@@ -91,34 +132,40 @@ void JsonAPI::initialize()
 	connect(this, &API::onPendingTokenRequest, this, &JsonAPI::issueNewPendingTokenRequest);
 	connect(this, &API::onTokenResponse, this, &JsonAPI::handleTokenResponse);
 
-	// listen for killed instances
-	connect(_instanceManager, &HyperionIManager::instanceStateChanged, this, &JsonAPI::handleInstanceStateChange);
-
-	// pipe callbacks from subscriptions to parent
-	connect(_jsonCB.data(), &JsonCallbacks::newCallback, this, &JsonAPI::callbackMessage);
-
-	// notify hyperion about a jsonMessageForward
-	if (_hyperion != nullptr)
+	// listen for instance state changes via weak lock
+	if (auto im = _instanceManagerWeak.toStrongRef())
 	{
-		// Initialise jsonCB with current instance
-		_jsonCB->setSubscriptionsTo(_hyperion);
-		connect(this, &JsonAPI::forwardJsonMessage, _hyperion, &Hyperion::forwardJsonMessage);
+		connect(im.get(), &HyperionIManager::instanceStateChanged, this, &JsonAPI::handleInstanceStateChange);
 	}
 
 	//notify eventhadler on suspend/resume/idle requests
 	connect(this, &JsonAPI::signalEvent, EventHandler::getInstance().data(), &EventHandler::handleEvent);
+
+	_jsonCB->setSubscriptionsTo(_currInstanceIndex);
+
+#if defined(ENABLE_FORWARDER)
+	// notify the forwarder about a jsonMessageForward request
+	QObject::connect(this, &JsonAPI::forwardJsonMessage, GlobalSignals::getInstance(), &GlobalSignals::forwardJsonMessage, Qt::UniqueConnection);
+#endif
+
+	Info(_log, "JSON-API service is ready to process requests");
+	_isServiceAvailable = true;
 }
 
-bool JsonAPI::handleInstanceSwitch(quint8 inst, bool /*forced*/)
+bool JsonAPI::handleInstanceSwitch(quint8 instanceID, bool /*forced*/)
 {
-	if (API::setHyperionInstance(inst))
+	if ( instanceID != _currInstanceIndex )
 	{
-		Debug(_log, "Client '%s' switch to Hyperion instance %d", QSTRING_CSTR(_peerAddress), inst);
-		// the JsonCB creates json messages you can subscribe to e.g. data change events
-		_jsonCB->setSubscriptionsTo(_hyperion);
-		return true;
+		if (API::setHyperionInstance(instanceID))
+		{
+			Debug(_log, "Client '%s' switch to Hyperion instance %d", QSTRING_CSTR(_peerAddress), instanceID);
+			// the JsonCB creates json messages you can subscribe to e.g. data change events
+			_jsonCB->setSubscriptionsTo(instanceID);
+			return true;
+		}
+		return false;
 	}
-	return false;
+	return true;
 }
 
 void JsonAPI::handleMessage(const QString &messageString, const QString &httpAuthHeader)
@@ -127,18 +174,18 @@ void JsonAPI::handleMessage(const QString &messageString, const QString &httpAut
 	QJsonObject message;
 
 	//parse the message
-	QPair<bool, QStringList> parsingResult = JsonUtils::parse(ident, messageString, message, _log);
-	if (!parsingResult.first)
+	auto const [parsingSuccessful, errorDetails] = JsonUtils::parse(ident, messageString, message, _log);
+	if (!parsingSuccessful)
 	{
 		//Try to find command and tan, even parsing failed
-		QString command = findCommand(messageString);
-		int tan = findTan(messageString);
+		QString const command = findCommand(messageString);
+		int const tan = findTan(messageString);
 
-		sendErrorReply("Parse error", parsingResult.second, command, tan);
+		sendErrorReply("Parse error", errorDetails, command, tan);
 		return;
 	}
 
-	DebugIf(verbose, _log, "message: [%s]", QJsonDocument(message).toJson(QJsonDocument::Compact).constData() );
+	qCDebug(api_msg_request).noquote() << "Received message:" << JsonUtils::toCompact(message);
 
 	// check specific message
 	const QString command = message.value("command").toString();
@@ -164,8 +211,15 @@ void JsonAPI::handleMessage(const QString &messageString, const QString &httpAut
 
 	if (cmd.command == Command::Unknown)
 	{
-		const QStringList errorDetails (subCommand.isEmpty() ? "subcommand is missing" : QString("Invalid subcommand: %1").arg(subCommand));
-		sendErrorReply("Invalid command", errorDetails, command, tan);
+		const QStringList unknownCmdErrorDetails (subCommand.isEmpty() ? "subcommand is missing" : QString("Invalid subcommand: %1").arg(subCommand));
+		sendErrorReply("Invalid command", unknownCmdErrorDetails, command, tan);
+		return;
+	}
+
+	// Do not further handle requests, if service is not available
+	if (!_isServiceAvailable)
+	{
+		sendErrorReply("Service Unavailable", cmd);
 		return;
 	}
 
@@ -195,15 +249,23 @@ void JsonAPI::handleMessage(const QString &messageString, const QString &httpAut
 				return;
 			}
 
-			QString cToken =httpAuthHeader.mid(bearTokenLenght).trimmed();
+			QString const cToken =httpAuthHeader.mid(bearTokenLenght).trimmed();
 			API::isTokenAuthorized(cToken); // _authorized && _adminAuthorized are set
 		}
 
-		if (islocalConnection() && !_authManager->isLocalAuthRequired())
+		if (islocalConnection())
 		{
-			// if the request comes via a local network connection, plus authorization is disabled for local request,
-			// no token authorization is required for non-admin requests
-			setAuthorization(true);
+			bool localAuthRequired = true;
+			if (auto auth = _authManagerWeak.toStrongRef())
+			{
+				localAuthRequired = auth->isLocalAuthRequired();
+			}
+			if (!localAuthRequired)
+			{
+				// if the request comes via a local network connection, plus authorization is disabled for local request,
+				// no token authorization is required for non-admin requests
+				setAuthorization(true);
+			}
 		}
 	}
 
@@ -217,20 +279,28 @@ void JsonAPI::handleMessage(const QString &messageString, const QString &httpAut
 	}
 
 	schemaJson = QJsonFactory::readSchema(QString(":schema-%1").arg(command));
-	validationResult = JsonUtils::validate(ident, message, schemaJson, _log);
-	if (!validationResult.first)
+
+	if (cmd.command == Command::Config && cmd.subCommand == SubCommand::RestoreConfig)
 	{
-		sendErrorReply("Invalid params", validationResult.second, cmd);
-		return;
+		qCDebug(api_msg_request) << "Skipping schema validation when restoring a configuration to allow repairs";
+	}
+	else
+	{
+		validationResult = JsonUtils::validate(ident, message, schemaJson, _log);
+
+		if (!validationResult.first)
+		{
+			sendErrorReply("Invalid params", validationResult.second, cmd);
+			return;
+		}
 	}
 
-	if (_hyperion == nullptr)
-	{
-		sendErrorReply("Service Unavailable", cmd);
-		return;
-	}
+	qCDebug(api_msg_request) << "Request [" << Command::toString(cmd.command) << ", "
+							 << SubCommand::toString(cmd.subCommand) << "] - Type: "
+							 << InstanceCmd::toString(cmd.getInstanceCmdType()) << " - "
+							 << InstanceCmd::toString(cmd.getInstanceMustRun());
 
-	if (!message.contains("instance") || cmd.isInstanceCmd == InstanceCmd::No)
+	if (cmd.getInstanceCmdType() == InstanceCmd::No)
 	{
 		handleCommand(cmd, message);
 	}
@@ -242,68 +312,146 @@ void JsonAPI::handleMessage(const QString &messageString, const QString &httpAut
 
 void JsonAPI::handleInstanceCommand(const JsonApiCommand& cmd, const QJsonObject &message)
 {
-	const QJsonValue instanceElement = message.value("instance");
 	QJsonArray instances;
-	if (instanceElement.isDouble())
-	{
-		instances.append(instanceElement);
-	} else if (instanceElement.isArray())
-	{
-		instances = instanceElement.toArray();
-	}
+	const QJsonValue instanceElement = message.value("instance");
 
-	QList<quint8> runningInstanceIdxs = _instanceManager->getRunningInstanceIdx();
-
-	QList<quint8> instanceIdxList;
-	QStringList errorDetails;
-	if (instances.contains("all"))
+	// Extract instanceIds(s) from the message
+	if (!(instanceElement.isUndefined() || instanceElement.isNull()))
 	{
-		for (const auto& instanceIdx : runningInstanceIdxs)
+		if (instanceElement.isDouble())
 		{
-			instanceIdxList.append(instanceIdx);
+			instances.append(instanceElement);
+		} else if (instanceElement.isArray())
+		{
+			instances = instanceElement.toArray();
 		}
 	}
 	else
 	{
-		for (const auto &instance : std::as_const(instances)) {
-
-			quint8 instanceIdx = static_cast<quint8>(instance.toInt());
-			if (instance.isDouble() && runningInstanceIdxs.contains(instanceIdx))
+		// If no instance element is given use the one that was switched to before
+		if (_currInstanceIndex != NO_INSTANCE_ID)
+		{
+			instances.append(_currInstanceIndex);
+		}
+		else
+		{
+			//If no instance was given nor one was switched to before, use first running instance (backward compatability)
+			quint8 firstRunningInstanceID = NO_INSTANCE_ID;
+			if (auto im = _instanceManagerWeak.toStrongRef())
 			{
-				instanceIdxList.append(instanceIdx);
+				firstRunningInstanceID = im->getFirstRunningInstanceIdx();
 			}
-			else
+			if (firstRunningInstanceID == NO_INSTANCE_ID)
 			{
-				errorDetails.append("Not a running or valid instance: " + instance.toVariant().toString());
+				QString errorText {"No instance(s) IDs provided and no running instance available applying the API request to"};
+				Error(_log, "%s", QSTRING_CSTR(errorText));
+				sendErrorReply(errorText, cmd);
+				return;
+			}
+
+			instances.append(firstRunningInstanceID);
+			Debug(_log,"No instance ID(s) provided; applying API request to first running instance [%u]", firstRunningInstanceID);
+
+			if (!handleInstanceSwitch(firstRunningInstanceID))
+			{
+				QString errorText = QString("Error switching to first running instance: [%1] to process API request").arg(firstRunningInstanceID);
+				Error(_log, "%s", QSTRING_CSTR(errorText));
+				sendErrorReply(errorText, cmd);
+				return;
 			}
 		}
 	}
 
-	if (instanceIdxList.isEmpty() || !errorDetails.isEmpty() )
+	InstanceCmd::MustRun const mustRun = cmd.getInstanceMustRun();
+	QSet<quint8> configuredInstanceIds;
+	QSet<quint8> runningInstanceIds;
+	if (auto im = _instanceManagerWeak.toStrongRef())
 	{
-		sendErrorReply("Invalid instance(s) given", errorDetails, cmd);
+		configuredInstanceIds = im->getInstanceIds();
+		runningInstanceIds = im->getRunningInstanceIdx();
+	}
+	QSet<quint8> instanceIds;
+	QStringList errorDetails;
+	QStringList errorDetailsInvalidInstances;
+
+	// Determine instance IDs, if empty array provided apply command to all instances
+	if (instances.isEmpty())
+	{
+		instanceIds = (mustRun == InstanceCmd::MustRun_Yes && !runningInstanceIds.isEmpty()) ? runningInstanceIds : configuredInstanceIds;
+	}
+	else
+	{
+		//Resolve instances provided and test, if they need to be running
+		for (const auto &instance : std::as_const(instances))
+		{
+			auto const instanceId = static_cast<quint8>(instance.toInt());
+			if (!configuredInstanceIds.contains(instanceId))
+			{
+				//Do not store in errorDetails, as command could be one working with and without instance
+				errorDetailsInvalidInstances.append(QString("Not a valid instance id: [%1]").arg(instanceId));
+				continue;
+			}
+
+			if (mustRun == InstanceCmd::MustRun_Yes && !runningInstanceIds.contains(instanceId))
+			{
+				errorDetails.append(QString("Instance [%1] is not running, but the (sub-) command requires a running instance.")
+									.arg(instance.toVariant().toString()));
+				continue;
+			}
+
+			instanceIds.insert(instanceId);
+		}
+	}
+
+	// Handle cases where no instances are found
+	if (instanceIds.isEmpty())
+	{
+		if (errorDetails.isEmpty() &&
+			(cmd.getInstanceCmdType() == InstanceCmd::No_or_Single || cmd.getInstanceCmdType() == InstanceCmd::No_or_Multi) )
+		{
+			handleCommand(cmd, message);
+			return;
+		}
+
+		errorDetails.append(errorDetailsInvalidInstances);
+		errorDetails.append("No valid instance(s) provided");
+
+		sendErrorReply("Errors for instance(s) given", errorDetails, cmd);
 		return;
 	}
 
-	quint8 currentInstanceIdx = getCurrentInstanceIndex();
-	if (instanceIdxList.size() > 1)
+	// Check if multiple instances are allowed
+	if (instanceIds.size() > 1 && cmd.getInstanceCmdType() != InstanceCmd::Multi)
 	{
-		if (cmd.isInstanceCmd != InstanceCmd::Multi)
-		{
-			sendErrorReply("Command does not support multiple instances", cmd);
-			return;
-		}
+		errorDetails.append("Command does not support multiple instances");
+		sendErrorReply("Errors for instance(s) given", errorDetails, cmd);
+		return;
 	}
 
-	for (const auto &instanceIdx : instanceIdxList)
+	// Execute the command for each valid instance
+	quint8 const previousInstance = _currInstanceIndex;
+
+	for (const auto &instanceId : std::as_const(instanceIds))
 	{
-		if (setHyperionInstance(instanceIdx))
+		bool isCorrectInstance = true;
+
+		if (mustRun == InstanceCmd::MustRun_Yes || _currInstanceIndex == NO_INSTANCE_ID)
+		{
+			isCorrectInstance = handleInstanceSwitch(instanceId);
+		}
+
+		if (isCorrectInstance)
 		{
 			handleCommand(cmd, message);
 		}
 	}
 
-	setHyperionInstance(currentInstanceIdx);
+	//Switch back to current instance, if command was executed against multiple instances
+	if (previousInstance != _currInstanceIndex &&
+		(cmd.getInstanceCmdType() == InstanceCmd::Multi || cmd.getInstanceCmdType() == InstanceCmd::No_or_Multi))
+	{
+		handleInstanceSwitch(previousInstance);
+	}
 }
 
 void JsonAPI::handleCommand(const JsonApiCommand& cmd, const QJsonObject &message)
@@ -318,7 +466,6 @@ void JsonAPI::handleCommand(const JsonApiCommand& cmd, const QJsonObject &messag
 	case Command::Image:
 		handleImageCommand(message, cmd);
 	break;
-#if defined(ENABLE_EFFECTENGINE)
 	case Command::Effect:
 		handleEffectCommand(message, cmd);
 	break;
@@ -328,7 +475,6 @@ void JsonAPI::handleCommand(const JsonApiCommand& cmd, const QJsonObject &messag
 	case Command::DeleteEffect:
 		handleDeleteEffectCommand(message, cmd);
 	break;
-#endif
 	case Command::SysInfo:
 		handleSysInfoCommand(message, cmd);
 	break;
@@ -380,6 +526,9 @@ void JsonAPI::handleCommand(const JsonApiCommand& cmd, const QJsonObject &messag
 	case Command::ClearAll:
 		handleClearallCommand(message, cmd);
 	break;
+	case Command::InstanceData:
+		handleInstanceDataCommand(message, cmd);
+		break;
 		// BEGIN | The following commands are deprecated but used to ensure backward compatibility with Hyperion Classic remote control
 	case Command::Transform:
 	case Command::Correction:
@@ -392,16 +541,156 @@ void JsonAPI::handleCommand(const JsonApiCommand& cmd, const QJsonObject &messag
 	}
 }
 
+void JsonAPI::handleGetImageSnapshotCommand(const QJsonObject& message, const JsonApiCommand &cmd)
+{
+	QSharedPointer<Hyperion> hyperion = _hyperionWeak.toStrongRef();
+	if (hyperion.isNull())
+	{
+		sendErrorReply("Failed to create image snapshot. No instance running.", cmd);
+		return;
+	}
+
+	QString imageFormat = message.value("format").toString("jpg").toLower();
+	if (imageFormat != "jpg" && imageFormat != "png")
+	{
+		imageFormat = "jpg";
+	}
+
+	Image<ColorRgb> capturedImage;
+	QEventLoop loop;
+	QTimer timer;
+	timer.setSingleShot(true);
+
+	const int IMAGE_TIMEOUT_MS = 500; // half a second timeout
+	connect(&timer, &QTimer::timeout, &loop, &QEventLoop::quit);
+
+	QObject tempContext; // context object for single-shot connection
+	auto connection = QObject::connect(hyperion.get(), &Hyperion::currentImage, &tempContext,
+		[&capturedImage, &loop](const Image<ColorRgb>& img){
+			capturedImage = img;
+			loop.quit();
+		});
+
+	timer.start(IMAGE_TIMEOUT_MS);
+	loop.exec();
+	QObject::disconnect(connection);
+
+	if (capturedImage.isNull())
+	{
+		sendErrorReply(QString("No image available within %1 ms").arg(IMAGE_TIMEOUT_MS), cmd);
+		return;
+	}
+
+	QImage qimg = capturedImage.toQImage();
+	// Optional: limit size similar to callbacks logic
+	const int MAX_WIDTH = 1280;
+	if (qimg.width() > MAX_WIDTH)
+	{
+		qimg = qimg.scaledToWidth(MAX_WIDTH, Qt::FastTransformation);
+	}
+
+	QByteArray byteArray;
+	QBuffer buffer(&byteArray);
+	buffer.open(QIODevice::WriteOnly);
+	const char* fmt = (imageFormat == "png") ? "PNG" : "JPG";
+	if (!qimg.save(&buffer, fmt))
+	{
+		sendErrorReply("Failed to encode image", cmd);
+		return;
+	}
+	buffer.close();
+
+	QJsonObject info;
+	info["format"] = imageFormat;
+	info["width"] = qimg.width();
+	info["height"] = qimg.height();
+	info["data"] = QStringLiteral("data:image/") + imageFormat + QStringLiteral(";base64,") + QString::fromLatin1(byteArray.toBase64());
+	sendSuccessDataReply(info, cmd);
+}
+
+void JsonAPI::handleGetLedSnapshotCommand(const QJsonObject& /*message*/, const JsonApiCommand &cmd)
+{
+	QSharedPointer<Hyperion> hyperion = _hyperionWeak.toStrongRef();
+	if (hyperion.isNull())
+	{
+		sendErrorReply("Failed to create snapshot. No instance running.", cmd);
+		return;
+	}
+
+	QVector<ColorRgb> ledColors;
+	QEventLoop loop;
+	QTimer timer;
+
+	// Timeout handling (ensuring loop quits on timeout)
+	timer.setSingleShot(true);
+	connect(&timer, &QTimer::timeout, this, [&loop]() {
+		loop.quit();  // Stop waiting if timeout occurs
+	});
+
+	// Capture LED colors when the LED data signal is emitted (execute only once)
+	auto thisContext = std::make_unique<QObject>();
+	auto pcontext = thisContext.get();
+	auto connection = QObject::connect(hyperion.get(), &Hyperion::ledDeviceData, pcontext,
+			[this, &loop, &ledColors, cmd](QVector<ColorRgb> ledColorsUpdate) {
+		ledColors = ledColorsUpdate;
+		loop.quit();  // Ensure the event loop quits immediately when data is received
+
+		QJsonArray ledRgbColorsArray;
+		for (const auto &color : ledColors)
+		{
+			QJsonArray rgbArray;
+			rgbArray.append(color.red);
+			rgbArray.append(color.green);
+			rgbArray.append(color.blue);
+			ledRgbColorsArray.append(rgbArray);
+		}
+		QJsonObject info;
+		info["leds"] = ledRgbColorsArray;
+
+		sendSuccessDataReply(info, cmd);
+	}
+	);
+
+	// Start the timer and wait for either the signal or timeout
+	timer.start(LED_DATA_TIMEOUT);
+	loop.exec();
+	QObject::disconnect(connection);
+
+	// If no data was received, return an error
+	if (ledColors.empty())
+	{
+		QString const replyMsg = QString("No LED color data available, i.e.no LED update was done within the last %1 ms").arg(LED_DATA_TIMEOUT.count());
+		sendErrorReply(replyMsg, cmd);
+		return;
+	}
+}
+
+void JsonAPI::handleInstanceDataCommand(const QJsonObject &message, const JsonApiCommand &cmd)
+{
+
+	switch (cmd.subCommand)
+	{
+	case SubCommand::GetImageSnapshot:
+		handleGetImageSnapshotCommand(message, cmd);
+		break;
+	case SubCommand::GetLedSnapshot:
+		handleGetLedSnapshotCommand(message, cmd);
+		break;
+	default:
+	break;
+	}
+}
+
 void JsonAPI::handleColorCommand(const QJsonObject &message, const JsonApiCommand& cmd)
 {
-	emit forwardJsonMessage(message);
-	int priority = message["priority"].toInt();
-	int duration = message["duration"].toInt(-1);
+	emit forwardJsonMessage(message, _currInstanceIndex);
+	int const priority = message["priority"].toInt();
+	int const duration = message["duration"].toInt(-1);
 	const QString origin = message["origin"].toString("JsonRpc") + "@" + _peerAddress;
 
 	const QJsonArray &jsonColor = message["color"].toArray();
-	std::vector<uint8_t> colors;
-	colors.reserve(static_cast<std::vector<uint8_t>::size_type>(jsonColor.size()));
+	QVector<uint8_t> colors;
+	colors.reserve(jsonColor.size());
 	// Transform each entry in jsonColor to uint8_t and append to colors
 	std::transform(jsonColor.begin(), jsonColor.end(), std::back_inserter(colors),
 				   [](const QJsonValue &value) { return static_cast<uint8_t>(value.toInt()); });
@@ -412,7 +701,7 @@ void JsonAPI::handleColorCommand(const QJsonObject &message, const JsonApiComman
 
 void JsonAPI::handleImageCommand(const QJsonObject &message, const JsonApiCommand& cmd)
 {
-	emit forwardJsonMessage(message);
+	emit forwardJsonMessage(message, _currInstanceIndex);
 
 	API::ImageCmdData idata;
 	idata.priority = message["priority"].toInt();
@@ -433,10 +722,12 @@ void JsonAPI::handleImageCommand(const QJsonObject &message, const JsonApiComman
 	}
 }
 
-#if defined(ENABLE_EFFECTENGINE)
 void JsonAPI::handleEffectCommand(const QJsonObject &message, const JsonApiCommand& cmd)
 {
-	emit forwardJsonMessage(message);
+#if !defined(ENABLE_EFFECTENGINE)
+	sendErrorReply("Effects are not supported by this installation!", cmd);
+#else
+	emit forwardJsonMessage(message, _currInstanceIndex);
 
 	EffectCmdData dat;
 	dat.priority = message["priority"].toInt();
@@ -452,24 +743,32 @@ void JsonAPI::handleEffectCommand(const QJsonObject &message, const JsonApiComma
 	} else {
 		sendErrorReply("Effect '" + dat.effectName + "' not found", cmd);
 	}
+#endif
 }
 
 void JsonAPI::handleCreateEffectCommand(const QJsonObject &message, const JsonApiCommand& cmd)
 {
-	const QString resultMsg = API::saveEffect(message);
+#if !defined(ENABLE_EFFECTENGINE)
+	sendErrorReply("Effects are not supported by this installation!", cmd);
+#else
+	const QString resultMsg = EffectFileHandler::getInstance()->saveEffect(message);
 	resultMsg.isEmpty() ? sendSuccessReply(cmd) : sendErrorReply(resultMsg, cmd);
+#endif
 }
 
 void JsonAPI::handleDeleteEffectCommand(const QJsonObject &message, const JsonApiCommand& cmd)
 {
-	const QString res = API::deleteEffect(message["name"].toString());
-	res.isEmpty() ? sendSuccessReply(cmd) : sendErrorReply(res, cmd);
-}
+#if !defined(ENABLE_EFFECTENGINE)
+	sendErrorReply("Effects are not supported by this installation!", cmd);
+#else
+	const QString resultMsg = EffectFileHandler::getInstance()->deleteEffect(message["name"].toString());
+	resultMsg.isEmpty() ? sendSuccessReply(cmd) : sendErrorReply(resultMsg, cmd);
 #endif
+}
 
 void JsonAPI::handleSysInfoCommand(const QJsonObject & /*unused*/, const JsonApiCommand& cmd)
 {
-	sendSuccessDataReply(JsonInfo::getSystemInfo(_hyperion), cmd);
+	sendSuccessDataReply(JsonInfo::getSystemInfo(), cmd);
 }
 
 void JsonAPI::handleServerInfoCommand(const QJsonObject &message, const JsonApiCommand& cmd)
@@ -480,52 +779,34 @@ void JsonAPI::handleServerInfoCommand(const QJsonObject &message, const JsonApiC
 	switch (cmd.getSubCommand()) {
 	case SubCommand::Empty:
 	case SubCommand::GetInfo:
-		info["priorities"] = JsonInfo::getPrioritiestInfo(_hyperion);
-		info["priorities_autoselect"] = _hyperion->sourceAutoSelectEnabled();
-		info["adjustment"] = JsonInfo::getAdjustmentInfo(_hyperion, _log);
-		info["ledDevices"] = JsonInfo::getAvailableLedDevices();
-		info["grabbers"] = JsonInfo::getGrabbers(_hyperion);
-		info["videomode"] = QString(videoMode2String(_hyperion->getCurrentVideoMode()));
-		info["cec"] = JsonInfo::getCecInfo();
-		info["services"] = JsonInfo::getServices();
-		info["components"] = JsonInfo::getComponents(_hyperion);
-		info["imageToLedMappingType"] = ImageProcessor::mappingTypeToStr(_hyperion->getLedMappingType());
-		info["instance"] = JsonInfo::getInstanceInfo();
-		info["leds"] = _hyperion->getSetting(settings::LEDS).array();
-		info["activeLedColor"] =  JsonInfo::getActiveColors(_hyperion);
-
-#if defined(ENABLE_EFFECTENGINE)
-		info["effects"] = JsonInfo::getEffects(_hyperion);
-		info["activeEffects"] = JsonInfo::getActiveEffects(_hyperion);
-#endif
-
-		// BEGIN | The following entries are deprecated but used to ensure backward compatibility with hyperion Classic or up to Hyperion 2.0.16
-		info["hostname"] = QHostInfo::localHostName();
-		info["transform"] = JsonInfo::getTransformationInfo(_hyperion);
-
+	{
+		// Global information
+		QSharedPointer<Hyperion> hyperion = _hyperionWeak.toStrongRef();
+		info = JsonInfo::getInfo(hyperion, _log);
+	
 		if (!_noListener && message.contains("subscribe"))
 		{
-			const QJsonArray &subscriptions = message["subscribe"].toArray();
-			QStringList invaliCommands = _jsonCB->subscribe(subscriptions);
+			const QJsonArray& subscriptions = message["subscribe"].toArray();
+			QStringList const invaliCommands = _jsonCB->subscribe(subscriptions);
 			if (!invaliCommands.isEmpty())
 			{
-				errorDetails.append("subscribe - Invalid commands provided: " +  invaliCommands.join(','));
+				errorDetails.append("subscribe - Invalid commands provided: " + invaliCommands.join(','));
 			}
 		}
 		// END
-
+	}
 	break;
 
 	case SubCommand::Subscribe:
 	case SubCommand::Unsubscribe:
 	{
-		const QJsonObject &params = message["data"].toObject();
-		const QJsonArray &subscriptions = params["subscriptions"].toArray();
-		if (subscriptions.isEmpty()) {
+		QJsonValue const subscriptionsValue = message["subscribe"];
+		if (subscriptionsValue.isUndefined())
+		{
 			sendErrorReply("Invalid params", {"No subscriptions provided"}, cmd);
-			return;
 		}
 
+		const QJsonArray &subscriptions = subscriptionsValue.toArray();
 		QStringList invaliCommands;
 		if (cmd.subCommand == SubCommand::Subscribe)
 		{
@@ -560,8 +841,8 @@ void JsonAPI::handleServerInfoCommand(const QJsonObject &message, const JsonApiC
 
 void JsonAPI::handleClearCommand(const QJsonObject &message, const JsonApiCommand& cmd)
 {
-	emit forwardJsonMessage(message);
-	int priority = message["priority"].toInt();
+	emit forwardJsonMessage(message, _currInstanceIndex);
+	int const priority = message["priority"].toInt();
 	QString replyMsg;
 
 	if (!API::clearPriority(priority, replyMsg))
@@ -574,7 +855,7 @@ void JsonAPI::handleClearCommand(const QJsonObject &message, const JsonApiComman
 
 void JsonAPI::handleClearallCommand(const QJsonObject &message, const JsonApiCommand& cmd)
 {
-	emit forwardJsonMessage(message);
+	emit forwardJsonMessage(message, _currInstanceIndex);
 	QString replyMsg;
 	API::clearPriority(-1, replyMsg);
 	sendSuccessReply(cmd);
@@ -582,16 +863,23 @@ void JsonAPI::handleClearallCommand(const QJsonObject &message, const JsonApiCom
 
 void JsonAPI::handleAdjustmentCommand(const QJsonObject &message, const JsonApiCommand& cmd)
 {
-	const QJsonObject &adjustment = message["adjustment"].toObject();
+	QSharedPointer<Hyperion> hyperion = _hyperionWeak.toStrongRef();
+	if (hyperion.isNull())
+	{
+		sendErrorReply("Failed to handle adjustment command. No instance running.", cmd);
+		return;
+	}
 
-	const QList<QString> adjustmentIds = _hyperion->getAdjustmentIds();
+	const QJsonObject& adjustment = message["adjustment"].toObject();
+
+	const QList<QString> adjustmentIds = hyperion->getAdjustmentIds();
 	if (adjustmentIds.isEmpty()) {
 		sendErrorReply("No adjustment data available", cmd);
 		return;
 	}
 
 	const QString adjustmentId = adjustment["id"].toString(adjustmentIds.first());
-	ColorAdjustment *colorAdjustment = _hyperion->getAdjustment(adjustmentId);
+	ColorAdjustment* colorAdjustment = hyperion->getAdjustment(adjustmentId);
 	if (colorAdjustment == nullptr) {
 		Warning(_log, "Incorrect adjustment identifier: %s", adjustmentId.toStdString().c_str());
 		return;
@@ -599,7 +887,8 @@ void JsonAPI::handleAdjustmentCommand(const QJsonObject &message, const JsonApiC
 
 	applyColorAdjustments(adjustment, colorAdjustment);
 	applyTransforms(adjustment, colorAdjustment);
-	_hyperion->adjustmentsUpdated();
+	hyperion->adjustmentsUpdated();
+
 	sendSuccessReply(cmd);
 }
 
@@ -620,8 +909,8 @@ void JsonAPI::applyColorAdjustment(const QString &colorName, const QJsonObject &
 		const QJsonArray &values = adjustment[colorName].toArray();
 		if (values.size() >= 3) {
 			rgbAdjustment.setAdjustment(static_cast<uint8_t>(values[0U].toInt()),
-					static_cast<uint8_t>(values[1U].toInt()),
-					static_cast<uint8_t>(values[2U].toInt()));
+										static_cast<uint8_t>(values[1U].toInt()),
+										static_cast<uint8_t>(values[2U].toInt()));
 		}
 	}
 }
@@ -633,8 +922,11 @@ void JsonAPI::applyTransforms(const QJsonObject &adjustment, ColorAdjustment *co
 	applyGammaTransform("gammaBlue", adjustment, colorAdjustment->_rgbTransform, 'b');
 	applyTransform("backlightThreshold", adjustment, colorAdjustment->_rgbTransform, &RgbTransform::setBacklightThreshold);
 	applyTransform("backlightColored", adjustment, colorAdjustment->_rgbTransform, &RgbTransform::setBacklightColored);
+	applyTransform("turnOnThreshold", adjustment, colorAdjustment->_rgbTransform, &RgbTransform::setTurnOnThreshold);
+	applyTransform("turnOffThreshold", adjustment, colorAdjustment->_rgbTransform, &RgbTransform::setTurnOffThreshold);
 	applyTransform("brightness", adjustment, colorAdjustment->_rgbTransform, &RgbTransform::setBrightness);
 	applyTransform("brightnessCompensation", adjustment, colorAdjustment->_rgbTransform, &RgbTransform::setBrightnessCompensation);
+	applyTransform("temperature", adjustment, colorAdjustment->_rgbTransform, &RgbTransform::setTemperature);
 	applyTransform("saturationGain", adjustment, colorAdjustment->_okhsvTransform, &OkhsvTransform::setSaturationGain);
 	applyTransform("brightnessGain", adjustment, colorAdjustment->_okhsvTransform, &OkhsvTransform::setBrightnessGain);
 }
@@ -661,6 +953,14 @@ void JsonAPI::applyTransform(const QString &transformName, const QJsonObject &ad
 {
 	if (adjustment.contains(transformName)) {
 		(transform.*setFunction)(adjustment[transformName].toDouble());
+	}
+}
+
+template<typename T>
+void JsonAPI::applyTransform(const QString &transformName, const QJsonObject &adjustment, T &transform, void (T::*setFunction)(int))
+{
+	if (adjustment.contains(transformName)) {
+		(transform.*setFunction)(adjustment[transformName].toInt());
 	}
 }
 
@@ -698,7 +998,7 @@ void JsonAPI::handleConfigCommand(const QJsonObject& message, const JsonApiComma
 	break;
 
 	case SubCommand::GetConfig:
-		sendSuccessDataReply(_hyperion->getQJsonConfig(), cmd);
+		handleConfigGetCommand(message, cmd);
 	break;
 
 	case SubCommand::SetConfig:
@@ -722,44 +1022,263 @@ void JsonAPI::handleConfigCommand(const QJsonObject& message, const JsonApiComma
 
 void JsonAPI::handleConfigSetCommand(const QJsonObject &message, const JsonApiCommand& cmd)
 {
-	if (message.contains("config"))
+	if (DBManager::isReadOnly())
 	{
-		QJsonObject config = message["config"].toObject();
-		if (API::isHyperionEnabled())
+		sendErrorReply("Database Error", {"Hyperion is running in read-only mode","Configuration updates are not possible"}, cmd);
+		return;
+	}
+
+	QJsonObject config = message["config"].toObject();
+	if (config.isEmpty())
+	{
+		sendErrorReply("Update configuration failed", {"No configuration data provided!"}, cmd);
+		return;
+	}
+
+	QStringList errorDetails;
+
+	QMap<quint8, QJsonObject> instancesNewConfigs;
+
+	const QJsonArray instances = config["instances"].toArray();
+	if (!instances.isEmpty())
+	{
+		QSet<quint8> configuredInstanceIds;
+		if (auto im = _instanceManagerWeak.toStrongRef())
 		{
-			if ( API::saveSettings(config) ) {
-				sendSuccessReply(cmd);
-			} else {
-				sendErrorReply("Save settings failed", cmd);
+			configuredInstanceIds = im->getInstanceIds();
+		}
+		for (const auto &instance : instances)
+		{
+			QJsonObject instanceObject = instance.toObject();
+			const QJsonValue idx = instanceObject["id"];
+			if (idx.isDouble())
+			{
+				auto const instanceId = static_cast<quint8>(idx.toInt());
+				if (configuredInstanceIds.contains(instanceId))
+				{
+					instancesNewConfigs.insert(instanceId,instanceObject.value("settings").toObject());
+				}
+				else
+				{
+					errorDetails.append(QString("Given instance id '%1' does not exist. Configuration item will be ignored").arg(instanceId));
+				}
+
+			}
+		}
+	}
+
+	const QJsonObject globalSettings = config["global"].toObject().value("settings").toObject();
+	if (!globalSettings.isEmpty())
+	{
+		const QJsonObject instanceZeroConfig = instancesNewConfigs.value(NO_INSTANCE_ID);
+		instancesNewConfigs.insert(NO_INSTANCE_ID, JsonUtils::mergeJsonObjects(instanceZeroConfig, globalSettings));
+	}
+
+	QMapIterator iter (instancesNewConfigs);
+	while (iter.hasNext()) {
+		iter.next();
+
+		quint8 const idx = iter.key();
+
+		QPair<bool, QStringList> isSaved;
+		if (auto mgrStrong = HyperionIManager::getInstanceWeak().toStrongRef())
+		{
+			if (mgrStrong->isInstanceRunning(idx))
+			{
+				QSharedPointer<Hyperion> const instance = mgrStrong->getHyperionInstance(idx);
+				isSaved = instance->saveSettings(iter.value());
+			}
+			else
+			{
+				SettingsManager settingMgr (idx);
+				connect(&settingMgr, &SettingsManager::settingsChanged, mgrStrong.get(), &HyperionIManager::settingsChanged);
+				isSaved = settingMgr.saveSettings(iter.value());
 			}
 		}
 		else
 		{
-			sendErrorReply("Saving configuration while Hyperion is disabled isn't possible", cmd);
+			// Manager not available; cannot save settings
+			isSaved.first = false;
+			isSaved.second.append(QString("Instance manager unavailable for instance %1").arg(idx));
+		}
+
+		errorDetails.append(isSaved.second);
+	}
+
+	if (!errorDetails.isEmpty())
+	{
+		sendErrorReply("Update configuration failed", errorDetails, cmd);
+		return;
+	}
+
+	sendSuccessReply(cmd);
+}
+
+/// @brief Handles a @c config-get JSON API command, returning a filtered snapshot
+///        of the Hyperion configuration.
+///
+/// The caller may supply an optional @c "configFilter" object inside @p message
+/// to restrict which sections of the configuration are returned.  When the
+/// filter is absent the complete configuration is sent back immediately.
+///
+/// @par Filter structure
+/// @code{.json}
+/// {
+///   "configFilter": {
+///     "global": {                  // optional — selects global (non-instance) settings
+///       "types": ["<type1>", …]   // omit to suppress all global sections
+///     },
+///     "instances": {               // optional — selects per-instance settings
+///       "ids":   [0, 1, …],        // instance numbers to include; omit for none
+///       "types": ["<type1>", …]   // setting types to include; omit for none
+///     }
+///   }
+/// }
+/// @endcode
+///
+/// When a @c "global" or @c "instances" key is present but its @c "types" /
+/// @c "ids" sub-key is absent or null, the sentinel value @c "__none__" is used
+/// so that the configuration layer knows to suppress that entire section.
+/// Instance IDs that do not correspond to a configured instance are collected
+/// in @p errorDetails and forwarded to the caller alongside any returned data.
+///
+/// @param message The full JSON request object received from the client.
+/// @param cmd     Command metadata (used to route the reply back to the caller).
+void JsonAPI::handleConfigGetCommand(const QJsonObject &message, const JsonApiCommand& cmd)
+{
+	QJsonObject settings;
+
+	// Short-circuit: no filter means return the entire configuration.
+	QJsonObject filter = message["configFilter"].toObject();
+	if (filter.isEmpty())
+	{
+		//Get complete configuration
+		settings = JsonInfo::getConfiguration();
+		sendSuccessDataReply(settings, cmd);
+	}
+
+	QStringList errorDetails;
+	QStringList globalFilterTypes;
+
+	// --- Parse the "global" filter section ---
+	// A null value signals "suppress all global sections" via the __none__ sentinel.
+	const QJsonValue globalConfig = filter["global"];
+	if (globalConfig.isNull())
+	{
+		globalFilterTypes.append("__none__");
+	}
+	else
+	{
+		const QJsonObject globalConfigObject = globalConfig.toObject();
+		if (!globalConfigObject.isEmpty())
+		{
+			QJsonValue const globalTypes = globalConfig["types"];
+			if (globalTypes.isNull())
+			{
+				// "global" key present but no "types" list — suppress all global sections.
+				globalFilterTypes.append("__none__");
+			}
+			else
+			{
+				// Collect each requested global setting type.
+				QJsonArray const globalTypesList = globalTypes.toArray();
+				for (const auto &type : globalTypesList) {
+					if (type.isString()) {
+						globalFilterTypes.append(type.toString());
+					}
+				}
+			}
 		}
 	}
+
+	QList<quint8> instanceListFilter;
+	QStringList instanceFilterTypes;
+
+	// --- Parse the "instances" filter section ---
+	// A null value signals "no instance data requested" via the NO_INSTANCE_ID sentinel.
+	const QJsonValue instances = filter["instances"];
+	if (instances.isNull())
+	{
+		instanceListFilter.append(NO_INSTANCE_ID);
+	}
+	else
+	{
+		const QJsonObject instancesObject = instances.toObject();
+		if (!instancesObject.isEmpty())
+		{
+			// Resolve the set of currently configured instance IDs so that
+			// unknown IDs supplied by the caller can be reported as errors.
+			QSet<quint8> configuredInstanceIds;
+			if (auto im = _instanceManagerWeak.toStrongRef())
+			{
+				configuredInstanceIds = im->getInstanceIds();
+			}
+			QJsonValue const instanceIds = instances["ids"];
+			if (instanceIds.isNull())
+			{
+				// "instances" key present but no "ids" list — suppress all instance data.
+				instanceListFilter.append(NO_INSTANCE_ID);
+			}
+			else
+			{
+				// Validate each requested instance ID and accumulate valid ones.
+				QJsonArray const instaceIdsList = instanceIds.toArray();
+				for (const auto &idx : instaceIdsList) {
+					if (idx.isDouble()) {
+						auto const instanceId = static_cast<quint8>(idx.toInt());
+						if (configuredInstanceIds.contains(instanceId))
+						{
+							instanceListFilter.append(instanceId);
+						}
+						else
+						{
+							errorDetails.append(QString("Given instance number '%1' does not exist.").arg(instanceId));
+						}
+					}
+				}
+
+				// Collect the per-instance setting types to include.
+				QJsonValue const instanceTypes = instances["types"];
+				if (instanceTypes.isNull())
+				{
+					// No type filter — suppress all per-instance sections.
+					instanceFilterTypes.append("__none__");
+				}
+				else
+				{
+					QJsonArray const instaceTypesList = instanceTypes.toArray();
+					for (const auto &type : instaceTypesList) {
+						if (type.isString()) {
+							instanceFilterTypes.append(type.toString());
+						}
+					}
+				}
+			}
+		}
+	}
+
+	// Fetch the filtered configuration and reply, forwarding any ID-validation errors.
+	settings = JsonInfo::getConfiguration(instanceListFilter, instanceFilterTypes, globalFilterTypes);
+
+	sendSuccessDataReplyWithError(settings, cmd, errorDetails);
 }
 
 void JsonAPI::handleConfigRestoreCommand(const QJsonObject &message, const JsonApiCommand& cmd)
 {
-	if (message.contains("config"))
+	QJsonObject config = message["config"].toObject();
+
+	DBConfigManager configManager;
+	auto const [success, messages] = configManager.updateConfiguration(config, true);
+	if (success)
 	{
-		QJsonObject config = message["config"].toObject();
-		if (API::isHyperionEnabled())
-		{
-			if ( API::restoreSettings(config) )
-			{
-				sendSuccessReply(cmd);
-			}
-			else
-			{
-				sendErrorReply("Restore settings failed", cmd);
-			}
-		}
-		else
-		{
-			sendErrorReply("Restoring configuration while Hyperion is disabled is not possible", cmd);
-		}
+		QString const infoMsg {"Restarting after importing configuration successfully."};
+		sendSuccessDataReply(infoMsg, cmd);
+		Info(_log, "%s", QSTRING_CSTR(infoMsg));
+		emit signalEvent(Event::Restart);
+	}
+	else
+	{
+		sendErrorReply("Restore configuration failed", messages, cmd);
 	}
 }
 
@@ -774,7 +1293,7 @@ void JsonAPI::handleSchemaGetCommand(const QJsonObject& /*message*/, const JsonA
 	Q_INIT_RESOURCE(resource);
 
 	// read the hyperion json schema from the resource
-	QString schemaFile = ":/hyperion-schema";
+	QString const schemaFile = SETTINGS_UI_SCHEMA_FILE;
 
 	try
 	{
@@ -790,28 +1309,26 @@ void JsonAPI::handleSchemaGetCommand(const QJsonObject& /*message*/, const JsonA
 	alldevices = LedDeviceWrapper::getLedDeviceSchemas();
 	properties.insert("alldevices", alldevices);
 
-#if defined(ENABLE_EFFECTENGINE)
-	// collect all available effect schemas
-	QJsonArray schemaList;
-	const std::list<EffectSchema>& effectsSchemas = _hyperion->getEffectSchemas();
-	for (const EffectSchema& effectSchema : effectsSchemas)
+	// Add infor about the type of setting elements
+	QJsonObject settingTypes;
+	QJsonArray globalSettingTypes;
+
+	SettingsTable const settingsTable;
+	for (const QString &type : settingsTable.getGlobalSettingTypes())
 	{
-		QJsonObject schema;
-		schema.insert("script", effectSchema.pyFile);
-		schema.insert("schemaLocation", effectSchema.schemaFile);
-		schema.insert("schemaContent", effectSchema.pySchema);
-		if (effectSchema.pyFile.startsWith(':'))
-		{
-			schema.insert("type", "system");
-		}
-		else
-		{
-			schema.insert("type", "custom");
-		}
-		schemaList.append(schema);
+		globalSettingTypes.append(type);
 	}
-	properties.insert("effectSchemas", schemaList);
-#endif
+	settingTypes.insert("globalProperties", globalSettingTypes);
+
+	QJsonArray instanceSettingTypes;
+	for (const QString &type : settingsTable.getInstanceSettingTypes())
+	{
+		instanceSettingTypes.append(type);
+	}
+	settingTypes.insert("instanceProperties", instanceSettingTypes);
+	properties.insert("propertiesTypes", settingTypes);
+
+	properties.insert("effectSchemas", JsonInfo::getEffectSchemas());
 
 	schemaJson.insert("properties", properties);
 
@@ -822,7 +1339,7 @@ void JsonAPI::handleSchemaGetCommand(const QJsonObject& /*message*/, const JsonA
 void JsonAPI::handleComponentStateCommand(const QJsonObject &message, const JsonApiCommand& cmd)
 {
 	const QJsonObject &componentState = message["componentstate"].toObject();
-	QString comp = componentState["component"].toString("invalid");
+	QString const comp = componentState["component"].toString("invalid");
 	bool compState = componentState["state"].toBool(true);
 	QString replyMsg;
 
@@ -837,10 +1354,15 @@ void JsonAPI::handleLedColorsCommand(const QJsonObject& /*message*/, const JsonA
 {
 	switch (cmd.subCommand) {
 	case SubCommand::LedStreamStart:
-		_jsonCB->subscribe( Subscription::LedColorsUpdate);
-		// push once
-		_hyperion->update();
+	{
+		_jsonCB->subscribe(Subscription::LedColorsUpdate);
+		if (auto hyperion = _hyperionWeak.toStrongRef())
+		{
+			// push once
+			hyperion->update();
+		}
 		sendSuccessReply(cmd);
+	}
 	break;
 
 	case SubCommand::LedStreamStop:
@@ -941,22 +1463,38 @@ void JsonAPI::handleAuthorizeCommand(const QJsonObject &message, const JsonApiCo
 
 void JsonAPI::handleTokenRequired(const JsonApiCommand& cmd)
 {
-	bool isTokenRequired = !islocalConnection() || _authManager->isLocalAuthRequired();
-	QJsonObject response { { "required", isTokenRequired} };
+	bool isTokenRequired = true;
+	if (islocalConnection())
+	{
+		// For local connections, token required only if local auth enforced
+		if (auto auth = _authManagerWeak.toStrongRef())
+		{
+			isTokenRequired = auth->isLocalAuthRequired();
+		}
+	}
+	else
+	{
+		// Non-local connections always require token
+		isTokenRequired = true;
+	}
+	QJsonObject const response { { "required", isTokenRequired} };
 	sendSuccessDataReply(response, cmd);
 }
 
 void JsonAPI::handleAdminRequired(const JsonApiCommand& cmd)
 {
 	bool isAdminAuthRequired = true;
-	QJsonObject response { { "adminRequired", isAdminAuthRequired} };
+	QJsonObject const response { { "adminRequired", isAdminAuthRequired} };
 	sendSuccessDataReply(response, cmd);
 }
 
 void JsonAPI::handleNewPasswordRequired(const JsonApiCommand& cmd)
 {
-	QJsonObject response { { "newPasswordRequired", API::hasHyperionDefaultPw() } };
-	sendSuccessDataReply(response, cmd);
+	if (auto auth = _authManagerWeak.toStrongRef())
+	{
+		QJsonObject const response { { "newPasswordRequired", auth->isDefaultUserPassword() } };
+		sendSuccessDataReply(response, cmd);
+	}
 }
 
 void JsonAPI::handleLogout(const JsonApiCommand& cmd)
@@ -969,10 +1507,11 @@ void JsonAPI::handleNewPassword(const QJsonObject &message, const JsonApiCommand
 {
 	const QString password = message["password"].toString().trimmed();
 	const QString newPassword = message["newPassword"].toString().trimmed();
-	if (API::updateHyperionPassword(password, newPassword)) {
+	const QString newPasswordResult = API::updateHyperionPassword(password, newPassword);
+	if (newPasswordResult.isEmpty()) {
 		sendSuccessReply(cmd);
 	} else {
-		sendErrorReply("Failed to update user password", cmd);
+		sendErrorReply(newPasswordResult, cmd);
 	}
 }
 
@@ -1113,7 +1652,7 @@ void JsonAPI::handleLogin(const QJsonObject &message, const JsonApiCommand& cmd)
 		if (API::isUserAuthorized(password) && API::getUserToken(userTokenRep))
 		{
 			// Return the current valid Hyperion user token
-			QJsonObject response { { "token", userTokenRep } };
+			QJsonObject const response { { "token", userTokenRep } };
 			sendSuccessDataReply(response, cmd);
 		}
 		else
@@ -1155,44 +1694,106 @@ void JsonAPI::handleTokenResponse(bool success, const QString &token, const QStr
 void JsonAPI::handleInstanceCommand(const QJsonObject &message, const JsonApiCommand& cmd)
 {
 	QString replyMsg;
+	QStringList errorDetails;
 
-	const quint8 &inst = static_cast<quint8>(message["instance"].toInt());
+	QJsonValue const instanceValue = message["instance"];
+
+	auto const instanceID = static_cast<quint8>(instanceValue.toInt());
+	if(cmd.subCommand != SubCommand::CreateInstance)
+	{
+		QString errorText;
+		if (instanceValue.isUndefined())
+		{
+			errorText = "No instance provided, but required";
+
+		} 
+		else 
+		{
+			bool exists = false;
+			if (auto im = _instanceManagerWeak.toStrongRef())
+			{
+				exists = im->doesInstanceExist(instanceID);
+			}
+			if (!exists)
+			{
+				errorText = QString("Hyperion instance [%1] does not exist.").arg(instanceID);
+			}
+		}
+
+		if (!errorText.isEmpty())
+		{
+			sendErrorReply( errorText, cmd);
+			return;
+		}
+	}
+
+	QString instanceName;
+	if (auto im = _instanceManagerWeak.toStrongRef())
+	{
+		instanceName = im->getInstanceName(instanceID);
+	}
 	const QString &name = message["name"].toString();
 
 	switch (cmd.subCommand) {
 	case SubCommand::SwitchTo:
-		if (handleInstanceSwitch(inst))
+		if (handleInstanceSwitch(instanceID))
 		{
-			QJsonObject response { { "instance", inst } };
+			QJsonObject const response { { "instance", instanceID } };
 			sendSuccessDataReply(response, cmd);
 		}
 		else
 		{
-			sendErrorReply("Selected Hyperion instance is not running", cmd);
+			sendErrorReply(QString("Switching to Hyperion instance [%1] - %2 failed.").arg(instanceID).arg(instanceName), cmd);
 		}
 	break;
 
 	case SubCommand::StartInstance:
+	{
+		bool isRunning = false;
+		if (auto im = _instanceManagerWeak.toStrongRef())
+		{
+			isRunning = im->isInstanceRunning(instanceID);
+		}
+		if (isRunning)
+		{
+			errorDetails.append(QString("Hyperion instance [%1] - '%2' is already running.").arg(instanceID).arg(instanceName));
+			sendSuccessDataReplyWithError({}, cmd, errorDetails);
+			return;
+		}
 		//Only send update once
 		weakConnect(this, &API::onStartInstanceResponse, [this, cmd] ()
 		{
 			sendSuccessReply(cmd);
 		});
 
-		if (!API::startInstance(inst, cmd.tan))
+		if (!API::startInstance(instanceID, cmd.tan))
 		{
-			sendErrorReply("Cannot start Hyperion instance index " + QString::number(inst), cmd);
+			sendErrorReply(QString("Starting Hyperion instance [%1] - '%2' failed.").arg(instanceID).arg(instanceName), cmd);
 		}
+	}
 	break;
 	case SubCommand::StopInstance:
+	{
+		bool isRunning = false;
+		if (auto im = _instanceManagerWeak.toStrongRef())
+		{
+			isRunning = im->isInstanceRunning(instanceID);
+		}
+
+		if (!isRunning)
+		{
+			errorDetails.append(QString("Hyperion instance [%1] - '%2' is not running.").arg(instanceID).arg(instanceName));
+			sendSuccessDataReplyWithError({},cmd, errorDetails);
+			return;
+		}
 		// silent fail
-		API::stopInstance(inst);
+		API::stopInstance(instanceID);
 		sendSuccessReply(cmd);
+	}
 	break;
 
 	case SubCommand::DeleteInstance:
-		handleConfigRestoreCommand(message, cmd);
-		if (API::deleteInstance(inst, replyMsg))
+		if (API::deleteInstance(instanceID, replyMsg))
 		{
 			sendSuccessReply(cmd);
 		}
@@ -1213,7 +1814,7 @@ void JsonAPI::handleInstanceCommand(const QJsonObject &message, const JsonApiCom
 		if (cmd.subCommand == SubCommand::CreateInstance) {
 			replyMsg = API::createInstance(name);
 		} else {
-			replyMsg = setInstanceName(inst, name);
+			replyMsg = API::setInstanceName(instanceID, name);
 		}
 
 		if (replyMsg.isEmpty()) {
@@ -1237,8 +1838,8 @@ void JsonAPI::handleLedDeviceCommand(const QJsonObject &message, const JsonApiCo
 		return;
 	}
 
-	QJsonObject config { { "type", devType } };
-	LedDevice* ledDevice = LedDeviceFactory::construct(config);
+	QJsonObject const config { { "type", devType } };
+	QScopedPointer<LedDevice> const ledDevice(LedDeviceFactory::construct(config));
 
 	switch (cmd.subCommand) {
 	case SubCommand::Discover:
@@ -1256,37 +1857,42 @@ void JsonAPI::handleLedDeviceCommand(const QJsonObject &message, const JsonApiCo
 	default:
 	break;
 	}
-
-	delete ledDevice;
 }
 
 void JsonAPI::handleLedDeviceDiscover(LedDevice& ledDevice, const QJsonObject& message, const JsonApiCommand& cmd)
 {
 	const QJsonObject &params = message["params"].toObject();
+	qCDebug(api_leddevice).noquote() << "Discover devices: " << JsonUtils::toCompact(params);
+
 	const QJsonObject devicesDiscovered = ledDevice.discover(params);
-	Debug(_log, "response: [%s]", QJsonDocument(devicesDiscovered).toJson(QJsonDocument::Compact).constData() );
+	qCDebug(api_leddevice).noquote() << "Discovered devices: " << JsonUtils::toCompact(devicesDiscovered);
 	sendSuccessDataReply(devicesDiscovered, cmd);
 }
 
 void JsonAPI::handleLedDeviceGetProperties(LedDevice& ledDevice, const QJsonObject& message, const JsonApiCommand& cmd)
 {
 	const QJsonObject &params = message["params"].toObject();
+	qCDebug(api_leddevice).noquote() << "Get device properties:" << JsonUtils::toCompact(params);
 	const QJsonObject deviceProperties = ledDevice.getProperties(params);
-	Debug(_log, "response: [%s]", QJsonDocument(deviceProperties).toJson(QJsonDocument::Compact).constData() );
+	qCDebug(api_leddevice).noquote() << "Device properties:" << JsonUtils::toCompact(deviceProperties);
 	sendSuccessDataReply(deviceProperties, cmd);
 }
 
 void JsonAPI::handleLedDeviceIdentify(LedDevice& ledDevice, const QJsonObject& message, const JsonApiCommand& cmd)
 {
 	const QJsonObject &params = message["params"].toObject();
+	qCDebug(api_leddevice).noquote() << "Identify device:" << JsonUtils::toCompact(params);
 	ledDevice.identify(params);
+	qCDebug(api_leddevice).noquote() << "Identified device:" << JsonUtils::toCompact(params);
 	sendSuccessReply(cmd);
 }
 
 void JsonAPI::handleLedDeviceAddAuthorization(LedDevice& ledDevice, const QJsonObject& message, const JsonApiCommand& cmd)
 {
 	const QJsonObject& params = message["params"].toObject();
+	qCDebug(api_leddevice) << "Add authorization to device:" << JsonUtils::toCompact(params);
 	const QJsonObject response = ledDevice.addAuthorization(params);
+	qCDebug(api_leddevice) << "Add authorization response:" << JsonUtils::toCompact(response);
 	sendSuccessDataReply(response, cmd);
 }
 
@@ -1302,10 +1908,9 @@ void JsonAPI::handleInputSourceCommand(const QJsonObject& message, const JsonApi
 	if (cmd.subCommand == SubCommand::Discover) {
 
 		const QJsonObject& params = message["params"].toObject();
-		QJsonObject inputSourcesDiscovered = JsonInfo().discoverSources(sourceType, params);
-
-		DebugIf(verbose, _log, "response: [%s]", QJsonDocument(inputSourcesDiscovered).toJson(QJsonDocument::Compact).constData());
-
+		qCDebug(api_inputsource).noquote() << "Discover input sources:" << JsonUtils::toCompact(params);
+		QJsonObject const inputSourcesDiscovered = JsonInfo().discoverSources(sourceType, params);
+		qCDebug(api_inputsource).noquote() << "Discovered input sources:" << JsonUtils::toCompact(inputSourcesDiscovered);
 		sendSuccessDataReply(inputSourcesDiscovered, cmd);
 	}
 }
@@ -1317,7 +1922,7 @@ void JsonAPI::handleServiceCommand(const QJsonObject &message, const JsonApiComm
 		QByteArray serviceType;
 		const QString type = message["serviceType"].toString().trimmed();
 #ifdef ENABLE_MDNS
-		QString discoveryMethod("mDNS");
+		QString const discoveryMethod("mDNS");
 		serviceType = MdnsServiceRegister::getServiceType(type);
 #else
 		QString discoveryMethod("ssdp");
@@ -1326,10 +1931,10 @@ void JsonAPI::handleServiceCommand(const QJsonObject &message, const JsonApiComm
 		{
 			QJsonArray serviceList;
 #ifdef ENABLE_MDNS
-			QMetaObject::invokeMethod(MdnsBrowser::getInstance().data(), "browseForServiceType",
+			QMetaObject::invokeMethod(MdnsBrowser::getInstance().get(), "browseForServiceType",
 									  Qt::QueuedConnection, Q_ARG(QByteArray, serviceType));
 
-			serviceList = MdnsBrowser::getInstance().data()->getServicesDiscoveredJson(serviceType, MdnsServiceRegister::getServiceNameFilter(type), DEFAULT_DISCOVER_TIMEOUT);
+			serviceList = MdnsBrowser::getInstance()->getServicesDiscoveredJson(serviceType, MdnsServiceRegister::getServiceNameFilter(type), DEFAULT_DISCOVER_TIMEOUT);
 #endif
 			QJsonObject servicesDiscovered;
 			QJsonObject servicesOfType;
@@ -1375,48 +1980,47 @@ void JsonAPI::handleSystemCommand(const QJsonObject& /*message*/, const JsonApiC
 	sendSuccessReply(cmd);
 }
 
-QJsonObject JsonAPI::getBasicCommandReply(bool success, const QString &command, int tan, InstanceCmd::Type isInstanceCmd) const
+QJsonObject JsonAPI::getBasicCommandReply(bool success, const QString &command, int tan, InstanceCmd::Type /*instanceCmdType*/) const
 {
 	QJsonObject reply;
 	reply["success"] = success;
 	reply["command"] = command;
 	reply["tan"] = tan;
 
-	if (isInstanceCmd == InstanceCmd::Yes || ( isInstanceCmd == InstanceCmd::Multi && !_noListener))
-	{
-		reply["instance"] = _hyperion->getInstanceIndex();
-	}
 	return reply;
 }
 
 void JsonAPI::sendSuccessReply(const JsonApiCommand& cmd)
 {
-	sendSuccessReply(cmd.toString(), cmd.tan, cmd.isInstanceCmd);
+	sendSuccessReply(cmd.toString(), cmd.tan, cmd.instanceCmdType);
 }
 
-void JsonAPI::sendSuccessReply(const QString &command, int tan, InstanceCmd::Type isInstanceCmd)
+void JsonAPI::sendSuccessReply(const QString &command, int tan, InstanceCmd::Type instanceCmdType)
 {
-	emit callbackMessage(getBasicCommandReply(true, command, tan , isInstanceCmd));
+	QJsonObject const reply {getBasicCommandReply(true, command, tan , instanceCmdType)};
+
+	qCDebug(api_msg_reply_success).noquote() << "Sending reply:" << JsonUtils::toCompact(reply);
+	emit callbackReady(reply);
 }
 
 void JsonAPI::sendSuccessDataReply(const QJsonValue &infoData, const JsonApiCommand& cmd)
 {
-	sendSuccessDataReplyWithError(infoData, cmd.toString(), cmd.tan, {}, cmd.isInstanceCmd);
+	sendSuccessDataReplyWithError(infoData, cmd.toString(), cmd.tan, {}, cmd.instanceCmdType);
 }
 
-void JsonAPI::sendSuccessDataReply(const QJsonValue &infoData, const QString &command, int tan, InstanceCmd::Type isInstanceCmd)
+void JsonAPI::sendSuccessDataReply(const QJsonValue &infoData, const QString &command, int tan, InstanceCmd::Type instanceCmdType)
 {
-	sendSuccessDataReplyWithError(infoData, command, tan, {}, isInstanceCmd);
+	sendSuccessDataReplyWithError(infoData, command, tan, {}, instanceCmdType);
 }
 
 void JsonAPI::sendSuccessDataReplyWithError(const QJsonValue &infoData, const JsonApiCommand& cmd, const QStringList& errorDetails)
 {
-	sendSuccessDataReplyWithError(infoData, cmd.toString(), cmd.tan, errorDetails, cmd.isInstanceCmd);
+	sendSuccessDataReplyWithError(infoData, cmd.toString(), cmd.tan, errorDetails, cmd.instanceCmdType);
 }
 
-void JsonAPI::sendSuccessDataReplyWithError(const QJsonValue &infoData, const QString &command, int tan, const QStringList& errorDetails, InstanceCmd::Type isInstanceCmd)
+void JsonAPI::sendSuccessDataReplyWithError(const QJsonValue &infoData, const QString &command, int tan, const QStringList& errorDetails, InstanceCmd::Type instanceCmdType)
 {
-	QJsonObject reply {getBasicCommandReply(true, command, tan , isInstanceCmd)};
+	QJsonObject reply {getBasicCommandReply(true, command, tan , instanceCmdType)};
 	reply["info"] = infoData;
 
 	if (!errorDetails.isEmpty())
@@ -1430,23 +2034,24 @@ void JsonAPI::sendSuccessDataReplyWithError(const QJsonValue &infoData, const QS
 		}
 		reply["errorData"] = errorsArray;
 	}
-
-	emit callbackMessage(reply);
+	
+	qCDebug(api_msg_reply_success).noquote() << "Sending reply:" << JsonUtils::toCompact(reply);
+	emit callbackReady(reply);
 }
 
 void JsonAPI::sendErrorReply(const QString &error, const JsonApiCommand& cmd)
 {
-	sendErrorReply(error, {}, cmd.toString(), cmd.tan, cmd.isInstanceCmd);
+	sendErrorReply(error, {}, cmd.toString(), cmd.tan, cmd.instanceCmdType);
 }
 
 void JsonAPI::sendErrorReply(const QString &error, const QStringList& errorDetails, const JsonApiCommand& cmd)
 {
-	sendErrorReply(error, errorDetails, cmd.toString(), cmd.tan, cmd.isInstanceCmd);
+	sendErrorReply(error, errorDetails, cmd.toString(), cmd.tan, cmd.instanceCmdType);
 }
 
-void JsonAPI::sendErrorReply(const QString &error, const QStringList& errorDetails, const QString &command, int tan, InstanceCmd::Type isInstanceCmd)
+void JsonAPI::sendErrorReply(const QString &error, const QStringList& errorDetails, const QString &command, int tan, InstanceCmd::Type instanceCmdType)
 {
-	QJsonObject reply {getBasicCommandReply(false, command, tan , isInstanceCmd)};
+	QJsonObject reply {getBasicCommandReply(false, command, tan , instanceCmdType)};
 	reply["error"] = error;
 	if (!errorDetails.isEmpty())
 	{
@@ -1459,28 +2064,33 @@ void JsonAPI::sendErrorReply(const QString &error, const QStringList& errorDetai
 		}
 		reply["errorData"] = errorsArray;
 	}
-
-	emit callbackMessage(reply);
+	
+	qCDebug(api_msg_reply_error).noquote() << "Sending reply:" << JsonUtils::toCompact(reply);
+	emit callbackReady(reply);
 }
 
 void JsonAPI::sendNewRequest(const QJsonValue &infoData, const JsonApiCommand& cmd)
 {
-	sendSuccessDataReplyWithError(infoData, cmd.toString(), cmd.isInstanceCmd);
+	sendSuccessDataReplyWithError(infoData, cmd.toString(), cmd.instanceCmdType);
 }
 
-void JsonAPI::sendNewRequest(const QJsonValue &infoData, const QString &command, InstanceCmd::Type isInstanceCmd)
+void JsonAPI::sendNewRequest(const QJsonValue &infoData, const QString &command, InstanceCmd::Type instanceCmdType)
 {
 	QJsonObject request;
 	request["command"] = command;
 
-	if (isInstanceCmd != InstanceCmd::No)
+	if (instanceCmdType != InstanceCmd::No)
 	{
-		request["instance"] = _hyperion->getInstanceIndex();
+		if (auto hyperion = _hyperionWeak.toStrongRef())
+		{
+			request["instance"] = hyperion->getInstanceIndex();
+		}
 	}
 
 	request["info"] = infoData;
 
-	emit callbackMessage(request);
+	qCDebug(api_msg_new).noquote() << "Sending new request:" << JsonUtils::toCompact(request);
+	emit callbackReady(request);
 }
 
 void JsonAPI::sendNoAuthorization(const JsonApiCommand& cmd)
@@ -1488,19 +2098,27 @@ void JsonAPI::sendNoAuthorization(const JsonApiCommand& cmd)
 	sendErrorReply(NO_AUTHORIZATION, cmd);
 }
 
-void JsonAPI::handleInstanceStateChange(InstanceState state, quint8 instance, const QString& /*name */)
+void JsonAPI::handleInstanceStateChange(InstanceState state, quint8 instanceID, const QString& /*name */)
 {
 	switch (state)
 	{
-	case InstanceState::H_ON_STOP:
-		if (_hyperion->getInstanceIndex() == instance)
+	case InstanceState::H_STARTED:
+	{
+		quint8 const currentInstance = _currInstanceIndex;
+		if (instanceID == currentInstance)
 		{
-			handleInstanceSwitch();
+			if (auto im = _instanceManagerWeak.toStrongRef())
+			{
+				_hyperionWeak = im->getHyperionInstance(instanceID);
+			}
+			_jsonCB->setSubscriptionsTo(instanceID);
 		}
+	}
 	break;
 
-	case InstanceState::H_STARTED:
 	case InstanceState::H_STOPPED:
+	case InstanceState::H_STARTING:
+	case InstanceState::H_ON_STOP:
 	case InstanceState::H_CREATED:
 	case InstanceState::H_DELETED:
 	break;
@@ -1518,7 +2136,7 @@ QString JsonAPI::findCommand (const QString& jsonString)
 	QString commandValue {"unknown"};
 
 	// Define a regular expression pattern to match the value associated with the key "command"
-	static QRegularExpression regex("\"command\"\\s*:\\s*\"([^\"]+)\"");
+	static QRegularExpression regex(R"("command"\s*:\s*"([^"]+)");
 	QRegularExpressionMatch match = regex.match(jsonString);
 
 	if (match.hasMatch()) {
@@ -1530,7 +2148,7 @@ QString JsonAPI::findCommand (const QString& jsonString)
 int JsonAPI::findTan (const QString& jsonString)
 {
 	int tanValue {0};
-	static QRegularExpression regex("\"tan\"\\s*:\\s*(\\d+)");
+	static QRegularExpression regex(R"("tan"\s*:\s*(\d+))");
 	QRegularExpressionMatch match = regex.match(jsonString);
 
 	if (match.hasMatch()) {

@@ -1,5 +1,9 @@
 #pragma once
 
+#include <QString>
+#include <QVector>
+#include <QSharedPointer>
+
 // hyperion includes
 #include <utils/Logger.h>
 #include <utils/Components.h>
@@ -8,19 +12,13 @@
 // auth manager
 #include <hyperion/AuthManager.h>
 
-#include <utils/ColorRgb.h>
-#include <utils/ColorSys.h>
-
-// qt includes
-#include <QString>
-
 class JsonCallbacks;
 class HyperionIManager;
 
 // Constants
 namespace {
 
-const char NO_AUTHORIZATION[] = "No Authorization";;
+inline constexpr char NO_AUTHORIZATION[] = "No Authorization";;
 
 }
 
@@ -28,9 +26,8 @@ const char NO_AUTHORIZATION[] = "No Authorization";;
 /// @brief API for Hyperion to be inherted from a child class with specific protocol implementations
 /// Workflow:
 /// 1. create the class
-/// 2. connect the forceClose signal, as the api might to close the connection for security reasons
-/// 3. call Initialize()
-/// 4. proceed as usual
+/// 2. call Initialize()
+/// 3. proceed as usual
 ///
 
 class API : public QObject
@@ -38,11 +35,11 @@ class API : public QObject
 	Q_OBJECT
 
 public:
-#include <api/apiStructs.h>
 
-	// workaround Q_ARG std::map template issues
-	typedef std::map<int, registerData> MapRegister;
-	typedef QMap<QString, AuthManager::AuthDefinition> MapAuthDefs;
+	#include <api/apiStructs.h>
+
+	using MapRegister = QMap<int, registerData>;
+	using MapAuthDefs = QMap<QString, AuthManager::AuthDefinition>;
 
 	///
 	/// Constructor
@@ -51,7 +48,7 @@ public:
 	/// @param localConnection Is this a local network connection? Use utils/NetOrigin to check that
 	/// @param parent          Parent QObject
 	///
-	API(Logger *log, bool localConnection, QObject *parent);
+	API(QSharedPointer<Logger> log, bool localConnection, QObject *parent);
 
 protected:
 	///
@@ -69,7 +66,7 @@ protected:
 	/// @param[in] timeout_ms The time the leds are set to the given color [ms]
 	/// @param[in] origin   The setter
 	///
-	void setColor(int priority, const std::vector<uint8_t> &ledColors, int timeout_ms = -1, const QString &origin = "API", hyperion::Components callerComp = hyperion::COMP_INVALID);
+	void setColor(int priority, const QVector<uint8_t> &ledColors, int timeout_ms = -1, const QString &origin = "API", hyperion::Components callerComp = hyperion::COMP_INVALID) const;
 
 	///
 	/// @brief Set a image
@@ -79,7 +76,7 @@ protected:
 	/// @param      callerComp The HYPERION COMPONENT that calls this function! e.g. PROT/FLATBUF
 	/// @return True on success
 	///
-	bool setImage(ImageCmdData &data, hyperion::Components comp, QString &replyMsg, hyperion::Components callerComp = hyperion::COMP_INVALID);
+	bool setImage(ImageCmdData &data, hyperion::Components comp, QString &replyMsg, hyperion::Components callerComp = hyperion::COMP_INVALID) const;
 
 	///
 	/// @brief Clear a priority in the Muxer, if -1 all priorities are cleared
@@ -88,7 +85,7 @@ protected:
 	/// @param callerComp The HYPERION COMPONENT that calls this function! e.g. PROT/FLATBUF
 	/// @return  True on success
 	///
-	bool clearPriority(int priority, QString &replyMsg, hyperion::Components callerComp = hyperion::COMP_INVALID);
+	bool clearPriority(int priority, QString &replyMsg, hyperion::Components callerComp = hyperion::COMP_INVALID) const;
 
 	///
 	/// @brief Set a new component state
@@ -98,21 +95,21 @@ protected:
 	/// @param callerComp The HYPERION COMPONENT that calls this function! e.g. PROT/FLATBUF
 	/// @ return True on success
 	///
-	bool setComponentState(const QString &comp, bool &compState, QString &replyMsg, hyperion::Components callerComp = hyperion::COMP_INVALID);
+	bool setComponentState(const QString &comp, const bool &compState, QString &replyMsg, hyperion::Components callerComp = hyperion::COMP_INVALID) const;
 
 	///
 	/// @brief Set a ledToImageMapping type
 	/// @param type       mapping type string
 	/// @param callerComp The HYPERION COMPONENT that calls this function! e.g. PROT/FLATBUF
 	///
-	void setLedMappingType(int type, hyperion::Components callerComp = hyperion::COMP_INVALID);
+	void setLedMappingType(int type, hyperion::Components callerComp = hyperion::COMP_INVALID) const;
 
 	///
 	/// @brief Set the 2D/3D modes type
 	/// @param mode       The VideoMode
 	/// @param callerComp The HYPERION COMPONENT that calls this function! e.g. PROT/FLATBUF
 	///
-	void setVideoMode(VideoMode mode, hyperion::Components callerComp = hyperion::COMP_INVALID);
+	void setVideoMode(VideoMode mode, hyperion::Components callerComp = hyperion::COMP_INVALID) const;
 
 #if defined(ENABLE_EFFECTENGINE)
 	///
@@ -122,7 +119,7 @@ protected:
 	/// REQUIRED dat fields: effectName, priority, duration, origin
 	/// @return  True on success else false
 	///
-	bool setEffect(const EffectCmdData &dat, hyperion::Components callerComp = hyperion::COMP_INVALID);
+	bool setEffect(const EffectCmdData &dat, hyperion::Components callerComp = hyperion::COMP_INVALID) const;
 #endif
 
 	///
@@ -130,14 +127,14 @@ protected:
 	/// @param sate       The new state
 	/// @param callerComp The HYPERION COMPONENT that calls this function! e.g. PROT/FLATBUF
 	///
-	void setSourceAutoSelect(bool state, hyperion::Components callerComp = hyperion::COMP_INVALID);
+	void setSourceAutoSelect(bool state, hyperion::Components callerComp = hyperion::COMP_INVALID) const;
 
 	///
 	/// @brief Set the visible priority to given priority
 	/// @param priority   The priority to set
 	/// @param callerComp The HYPERION COMPONENT that calls this function! e.g. PROT/FLATBUF
 	///
-	void setVisiblePriority(int priority, hyperion::Components callerComp = hyperion::COMP_INVALID);
+	void setVisiblePriority(int priority, hyperion::Components callerComp = hyperion::COMP_INVALID) const;
 
 	///
 	/// @brief Register a input or update the meta data of a previous register call
@@ -168,7 +165,7 @@ protected:
 	/// @brief Check if Hyperion ist enabled
 	/// @return True when enabled else false
 	///
-	bool isHyperionEnabled();
+	bool isHyperionEnabled() const;
 
 	///
 	/// @brief Get all instances data
@@ -229,27 +226,15 @@ protected:
 	/// @param name The effect name
 	/// @return  True on success else false
 	///
-	QString deleteEffect(const QString &name);
+	QString deleteEffect(const QString &name) const;
 
 	///
 	/// @brief Delete an effect. Requires ADMIN ACCESS
 	/// @param name The effect name
 	/// @return  True on success else false
 	///
-	QString saveEffect(const QJsonObject &data);
+	QString saveEffect(const QJsonObject &data) const;
 #endif
-
-	///
-	/// @brief Save settings object. Requires ADMIN ACCESS
-	/// @param data  The data object
-	///
-	bool saveSettings(const QJsonObject &data);
-
-	///
-	/// @brief Restore settings object. Requires ADMIN ACCESS
-	/// @param data  The data object
-	///
-	bool restoreSettings(const QJsonObject &data);
 
 	///
 	/// @brief Set the authorizationn state
@@ -285,9 +270,9 @@ protected:
 	/// @brief Update the Password of Hyperion. Requires ADMIN ACCESS
 	/// @param password    Old password
 	/// @param newPassword New password
-	/// @return True on success else false
+	/// @return Empty string on success, otherwise the error message
 	///
-	bool updateHyperionPassword(const QString &password, const QString &newPassword);
+	QString updateHyperionPassword(const QString &password, const QString &newPassword) const;
 
 	///
 	/// @brief Get a new token from AuthManager. Requires ADMIN ACCESS
@@ -295,7 +280,7 @@ protected:
 	/// @param def       The final definition
 	/// @return Empty string on success else error message
 	///
-	QString createToken(const QString &comment, AuthManager::AuthDefinition &def);
+	QString createToken(const QString &comment, AuthManager::AuthDefinition &def) const;
 
 	///
 	/// @brief Rename a token by given id. Requires ADMIN ACCESS
@@ -303,14 +288,14 @@ protected:
 	/// @param comment The new comment
 	/// @return Empty string on success else error message
 	///
-	QString renameToken(const QString &tokenId, const QString &comment);
+	QString renameToken(const QString &tokenId, const QString &comment) const;
 
 	///
 	/// @brief Delete a token by given id. Requires ADMIN ACCESS
 	/// @param tokenId  The id of the token
 	/// @return Empty string on success else error message
 	///
-	QString deleteToken(const QString &tokenId);
+	QString deleteToken(const QString &tokenId) const;
 
 	///
 	/// @brief Set a new token request
@@ -376,28 +361,25 @@ protected:
 	bool isUserAuthorized(const QString &password);
 
 	///
-	/// @brief Test if Hyperion has the default PW
-	/// @return The result
-	///
-	bool hasHyperionDefaultPw();
-
-	///
 	/// @brief Logout revokes all authorizations
 	///
 	void logout();
 
 
-	AuthManager *_authManager;
-	HyperionIManager *_instanceManager;
+	QWeakPointer<AuthManager> _authManagerWeak;
+	QWeakPointer<HyperionIManager> _instanceManagerWeak;
 
-	Logger *_log;
-	Hyperion *_hyperion;
+	QSharedPointer<Logger> _log;
+
+	// current instance index
+	quint8 _currInstanceIndex;
+	QWeakPointer<Hyperion> _hyperionWeak;
 
 signals:
 	///
-	/// @brief The API might decide to block connections for security reasons, this emitter should close the socket
+	/// @brief The API might decide to block connections for security reasons, this signal should trigger closing the connection
 	///
-	void forceClose();
+	void isForbidden();
 
 	///
 	/// @brief Emits whenever a new Token request is pending. This signal is just active when ADMIN ACCESS has been granted
@@ -432,8 +414,5 @@ private:
 	bool _localConnection;
 
 	// Contains all active register call data
-	std::map<int, registerData> _activeRegisters;
-
-	// current instance index
-	quint8 _currInstanceIndex;
+	QMap<int, registerData> _activeRegisters;
 };

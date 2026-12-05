@@ -26,7 +26,7 @@ public:
 	/// @param[in] cropTop           Remove from top [pixels]
 	/// @param[in] cropBottom        Remove from bottom [pixels]
 	///
-	QtWrapper( int updateRate_Hz=GrabberWrapper::DEFAULT_RATE_HZ,
+	explicit QtWrapper( int updateRate_Hz=GrabberWrapper::DEFAULT_RATE_HZ,
 			   int display=0,
 			   int pixelDecimation=GrabberWrapper::DEFAULT_PIXELDECIMATION,
 			   int cropLeft=0, int cropRight=0,
@@ -36,16 +36,16 @@ public:
 	///
 	/// Constructs the QT frame grabber from configuration settings
 	///
-	QtWrapper(const QJsonDocument& grabberConfig = QJsonDocument());
+	explicit QtWrapper(const QJsonDocument& grabberConfig = QJsonDocument());
 
 	///
-	/// Starts the grabber which produces led values with the specified update rate
+	/// Starts the grabber, if available
 	///
-	bool open() override;
+	bool start() override;
 
 public slots:
 	///
-	/// Performs a single frame grab and computes the led-colors
+	/// Performs a single frame grab and computes the LED-colors
 	///
 	void action() override;
 

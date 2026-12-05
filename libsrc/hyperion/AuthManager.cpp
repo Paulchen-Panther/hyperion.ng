@@ -1,4 +1,5 @@
 #include <hyperion/AuthManager.h>
+#include <utils/MemoryTracker.h>
 
 // db
 #include <db/AuthTable.h>
@@ -7,18 +8,25 @@
 // qt
 #include <QJsonObject>
 #include <QTimer>
+#include <QDateTime>
+#include <QUuid>
 
-AuthManager *AuthManager::manager = nullptr;
+// Constants
+namespace {
 
-AuthManager::AuthManager(QObject *parent, bool readonlyMode)
+inline constexpr char NO_USER_AUTHORIZATION[] = "No User Authorization";;
+
+}
+
+QSharedPointer<AuthManager> AuthManager::_instance;
+
+AuthManager::AuthManager(QObject *parent)
 	: QObject(parent)
-	, _authTable(new AuthTable("", this, readonlyMode))
-	, _metaTable(new MetaTable(this, readonlyMode))
-	, _pendingRequests()
+	, _authTable(new AuthTable(this))
+	, _metaTable(new MetaTable(this))
 	, _timer(new QTimer(this))
 	, _authBlockTimer(new QTimer(this))
 {
-	AuthManager::manager = this;
 
 	// get uuid
 	_uuid = _metaTable->getUUID();
@@ -42,6 +50,26 @@ AuthManager::AuthManager(QObject *parent, bool readonlyMode)
 
 	// update Hyperion user token on startup
 	_authTable->setUserToken(hyperion::DEFAULT_USER);
+}
+
+void AuthManager::createInstance(QObject *parent)
+{
+	CREATE_INSTANCE_WITH_TRACKING(_instance, AuthManager, parent, nullptr);
+}
+
+QSharedPointer<AuthManager> AuthManager::getInstance()
+{
+	return _instance;
+}
+
+bool AuthManager::isValid()
+{
+	return !_instance.isNull();
+}
+
+void AuthManager::destroyInstance()
+{
+	_instance.reset();
 }
 
 AuthManager::AuthDefinition AuthManager::createToken(const QString &comment)
@@ -108,6 +136,11 @@ bool AuthManager::isUserAuthorized(const QString &user, const QString &pw)
 	return true;
 }
 
+bool AuthManager::isDefaultUserPassword() const
+{
+	return _authTable->isUserAuthorized(hyperion::DEFAULT_USER, hyperion::DEFAULT_PASSWORD);
+}
+
 bool AuthManager::isTokenAuthorized(const QString &token)
 {
 	if (isTokenAuthBlocked())
@@ -136,12 +169,19 @@ bool AuthManager::isUserTokenAuthorized(const QString &usr, const QString &token
 	return true;
 }
 
-bool AuthManager::updateUserPassword(const QString &user, const QString &pw, const QString &newPw)
+QString AuthManager::updateUserPassword(const QString &user, const QString &pw, const QString &newPw)
 {
-	if (isUserAuthorized(user, pw))
-		return _authTable->updateUserPassword(user, newPw);
+	if (!isUserAuthorized(user, pw))
+	{
+		return NO_USER_AUTHORIZATION;
+	}
 
-	return false;
+	if (!_authTable->updateUserPassword(user, newPw))
+	{
+		return "Failed to update user password";
+	}
+
+	return {};
 }
 
 bool AuthManager::resetHyperionUser()
@@ -160,7 +200,7 @@ void AuthManager::setNewTokenRequest(QObject *caller, const QString &comment, co
 	}
 }
 
-void AuthManager::cancelNewTokenRequest(QObject *caller, const QString &, const QString &id)
+void AuthManager::cancelNewTokenRequest(const QObject *caller, const QString &, const QString &id)
 {
 	if (_pendingRequests.contains(id))
 	{
@@ -209,7 +249,7 @@ QVector<AuthManager::AuthDefinition> AuthManager::getPendingRequests() const
 
 bool AuthManager::renameToken(const QString &id, const QString &comment)
 {
-	if (_authTable->idExist(id))
+	if (_authTable->identifierExist(id))
 	{
 		if (_authTable->renameToken(id, comment))
 		{
@@ -222,7 +262,7 @@ bool AuthManager::renameToken(const QString &id, const QString &comment)
 
 bool AuthManager::deleteToken(const QString &id)
 {
-	if (_authTable->idExist(id))
+	if (_authTable->identifierExist(id))
 	{
 		if (_authTable->deleteToken(id))
 		{
@@ -246,7 +286,7 @@ void AuthManager::checkTimeout()
 {
 	const uint64_t now = QDateTime::currentMSecsSinceEpoch();
 
-	QMapIterator<QString, AuthDefinition> i(_pendingRequests);
+	QMapIterator i(_pendingRequests);
 	while (i.hasNext())
 	{
 		i.next();

@@ -9,4 +9,5 @@ target_link_libraries(dda-grabber
 	grabber-base
 	d3d11.lib
 	dxgi.lib
+	d2d1.lib
 )

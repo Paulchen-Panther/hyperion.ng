@@ -15,9 +15,30 @@
 #ifdef HAVE_TURBO_JPEG
 	#include <turbojpeg.h>
 	#include <jconfig.h>
+#else
+	// Keep type names stable across translation units when TurboJPEG headers are unavailable.
+	typedef void* tjhandle;
+	typedef struct tjscalingfactor tjscalingfactor;
+	typedef struct tjtransform tjtransform;
 #endif
 
 constexpr int DEFAULT_THREAD_COUNT {1};
+
+struct ProcessingParams {
+	PixelFormat pixelFormat;
+	uint8_t* sharedData;
+	int size;
+	int width;
+	int height;
+	int lineLength;
+	int cropLeft;
+	int cropTop;
+	int cropBottom;
+	int cropRight;
+	VideoMode videoMode;
+	FlipMode flipMode;
+	int pixelDecimation;
+};
 
 /// Encoder thread for USB devices
 class EncoderThread : public QObject
@@ -35,13 +56,13 @@ public:
 
 	void process();
 
-	bool isBusy() { return _busy; }
-	QAtomicInt _busy = false;
+	bool isBusy() const { return _busy; }
 
 signals:
 	void newFrame(const Image<ColorRgb>& data);
 
 private:
+	QAtomicInt _busy = false;
 	PixelFormat _pixelFormat;
 	uint8_t* _localData;
 	int	_scalingFactorsCount;
@@ -62,11 +83,13 @@ private:
 
 	ImageResampler		_imageResampler;
 
-#ifdef HAVE_TURBO_JPEG
+	// TurboJPEG members - always present for ODR compliance
+	// When HAVE_TURBO_JPEG is not defined, these are opaque void pointers
 	tjhandle			_tjInstance;
 	tjscalingfactor*	_scalingFactors;
 	tjtransform*		_xform;
 
+#ifdef HAVE_TURBO_JPEG
 	void processImageMjpeg();
 	bool onError(const QString context) const;
 #endif
@@ -136,8 +159,6 @@ class EncoderThreadManager : public QObject
 public:
 	explicit EncoderThreadManager(QObject *parent = nullptr)
 		: QObject(parent)
-		, _threadCount(qMax(QThread::idealThreadCount(), DEFAULT_THREAD_COUNT))
-		, _threads(nullptr)
 	{
 		_threads = new Thread<EncoderThread>*[_threadCount];
 		for (int i = 0; i < _threadCount; i++)
@@ -176,11 +197,10 @@ public:
 				disconnect(_threads[i]->thread(), nullptr, nullptr, nullptr);
 	}
 
-	int _threadCount;
-	Thread<EncoderThread>**	_threads;
+	int _threadCount = qMax(QThread::idealThreadCount(), DEFAULT_THREAD_COUNT);
+	Thread<EncoderThread>**	_threads = nullptr;
 
 signals:
 	void newFrame(const Image<ColorRgb>& data);
 };
-
 #endif //ENCODERTHREAD_H

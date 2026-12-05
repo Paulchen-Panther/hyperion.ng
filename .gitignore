@@ -34,9 +34,6 @@ CMakeSettings.json
 # Allow
 !.vs/launch.vs.json
 
-# Visual Studio Code workspace settings
-.vscode/settings.json
-
 # LedDevice 'File' output
 NULL
 
@@ -45,3 +42,19 @@ deploy/*
 
 # ccache/buildcache
 .*cache/
+
+# User defined CMake preset file.
+/CMakeUserPresets.json
+
+#Configurations created under config for testing
+/configs
+
+#Config database & backups created for testing
+HyperionBackup_*
+hyperion.db
+
+# gemini-cli settings
+.gemini/
+
+# GitHub App credentials
+gha-creds-*.json

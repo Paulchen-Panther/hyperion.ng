@@ -6,20 +6,23 @@
 #include <utils/Logger.h>
 #include <utils/Process.h>
 
+Q_LOGGING_CATEGORY(event_hyperion, "hyperion.event.hyperion");
+
 QScopedPointer<EventHandler> EventHandler::instance;
 
 EventHandler::EventHandler()
 	: _isSuspended(false)
 	, _isIdle(false)
 {
+	TRACK_SCOPE();
 	qRegisterMetaType<Event>("Event");
 	_log = Logger::getInstance("EVENTS");
-
 	Debug(_log, "Hyperion event handler created");
 }
 
 EventHandler::~EventHandler()
 {
+	TRACK_SCOPE();
 }
 
 QScopedPointer<EventHandler>& EventHandler::getInstance()
@@ -30,6 +33,14 @@ QScopedPointer<EventHandler>& EventHandler::getInstance()
 	}
 
 	return instance;
+}
+
+void EventHandler::destroyInstance()
+{
+	if (instance)
+	{
+		instance.reset();
+	}
 }
 
 void EventHandler::suspend()
@@ -54,12 +65,11 @@ void EventHandler::suspend(bool sleep)
 	}
 	else
 	{
-		if (_isSuspended || _isIdle)
+		if (_isSuspended)
 		{
 			Info(_log, "Resume event received - Hyperion is going into working mode");
-			emit signalEvent(Event::Resume);
 			_isSuspended = false;
-			_isIdle = false;
+			emit signalEvent(Event::Resume);
 		}
 		else
 		{
@@ -109,8 +119,8 @@ void EventHandler::idle(bool isIdle)
 			if (_isIdle)
 			{
 				Info(_log, "Resume from idle event recevied");
-				emit signalEvent(Event::ResumeIdle);
 				_isIdle = false;
+				emit signalEvent(Event::ResumeIdle);
 			}
 		}
 	}
@@ -187,6 +197,14 @@ void EventHandler::handleEvent(Event event)
 
 	case Event::Quit:
 		emit signalEvent(Event::Quit);
+		break;
+
+	case Event::Lock:
+		emit signalEvent(Event::Lock);
+		break;
+
+	case Event::Unlock:
+		emit signalEvent(Event::Unlock);
 		break;
 
 	default:

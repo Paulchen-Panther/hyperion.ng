@@ -36,31 +36,31 @@ if(ENABLE_OSX OR WIN32)
 endif()
 
 if(ENABLE_DEV_NETWORK)
-	file (GLOB Leddevice_NETWORK_SOURCES "${CURRENT_SOURCE_DIR}/dev_net/*.h" "${CURRENT_SOURCE_DIR}/dev_net/*.cpp")
+	file(GLOB Leddevice_NETWORK_SOURCES "${CURRENT_SOURCE_DIR}/dev_net/*.h" "${CURRENT_SOURCE_DIR}/dev_net/*.cpp")
 endif()
 
 if(ENABLE_DEV_SERIAL)
-	file (GLOB Leddevice_SERIAL_SOURCES "${CURRENT_SOURCE_DIR}/dev_serial/*.h" "${CURRENT_SOURCE_DIR}/dev_serial/*.cpp")
+	file(GLOB Leddevice_SERIAL_SOURCES "${CURRENT_SOURCE_DIR}/dev_serial/*.h" "${CURRENT_SOURCE_DIR}/dev_serial/*.cpp")
 endif()
 
 if(ENABLE_DEV_SPI)
-	file (GLOB Leddevice_SPI_SOURCES "${CURRENT_SOURCE_DIR}/dev_spi/*.h" "${CURRENT_SOURCE_DIR}/dev_spi/*.cpp")
+	file(GLOB Leddevice_SPI_SOURCES "${CURRENT_SOURCE_DIR}/dev_spi/*.h" "${CURRENT_SOURCE_DIR}/dev_spi/*.cpp")
 endif()
 
 if(ENABLE_DEV_TINKERFORGE)
-	file (GLOB Leddevice_TINKER_SOURCES "${CURRENT_SOURCE_DIR}/dev_tinker/*.h" "${CURRENT_SOURCE_DIR}/dev_tinker/*.cpp")
+	file(GLOB Leddevice_TINKER_SOURCES "${CURRENT_SOURCE_DIR}/dev_tinker/*.h" "${CURRENT_SOURCE_DIR}/dev_tinker/*.cpp")
 endif()
 
 if(ENABLE_DEV_USB_HID)
-	file (GLOB Leddevice_USB_HID_SOURCES "${CURRENT_SOURCE_DIR}/dev_hid/*.h" "${CURRENT_SOURCE_DIR}/dev_hid/*.cpp")
+	file(GLOB Leddevice_USB_HID_SOURCES "${CURRENT_SOURCE_DIR}/dev_hid/*.h" "${CURRENT_SOURCE_DIR}/dev_hid/*.cpp")
 endif()
 
 if(ENABLE_DEV_WS281XPWM)
-	file (GLOB Leddevice_PWM_SOURCES "${CURRENT_SOURCE_DIR}/dev_rpi_pwm/*.h" "${CURRENT_SOURCE_DIR}/dev_rpi_pwm/*.cpp")
+	file(GLOB Leddevice_PWM_SOURCES "${CURRENT_SOURCE_DIR}/dev_rpi_pwm/*.h" "${CURRENT_SOURCE_DIR}/dev_rpi_pwm/*.cpp")
 endif()
 
-if (ENABLE_DEV_FTDI)
-	FILE ( GLOB Leddevice_FTDI_SOURCES "${CURRENT_SOURCE_DIR}/dev_ftdi/*.h" "${CURRENT_SOURCE_DIR}/dev_ftdi/*.cpp")
+if(ENABLE_DEV_FTDI)
+	file(GLOB Leddevice_FTDI_SOURCES "${CURRENT_SOURCE_DIR}/dev_ftdi/*.h" "${CURRENT_SOURCE_DIR}/dev_ftdi/*.cpp")
 endif()
 
 set(LedDevice_RESOURCES ${CURRENT_SOURCE_DIR}/LedDeviceSchemas.qrc )
@@ -98,7 +98,7 @@ add_library(leddevice
 )
 
 target_link_libraries(leddevice
-	hyperion-interface
+	hyperion
 	hyperion-utils
 )
 
@@ -113,11 +113,18 @@ if(ENABLE_DEV_NETWORK)
 		MbedTLS
 	)
 
-	get_target_property(MAJOR_VERSION MbedTLS MBEDTLS_MAJOR_VERSION_PROPERTY)
-	if(${MAJOR_VERSION} EQUAL "3")
-		target_compile_definitions(leddevice PRIVATE USE_MBEDTLS3)
-		if(CMAKE_CXX_COMPILER_ID MATCHES "MSVC")
-			target_compile_features(leddevice PRIVATE cxx_std_20)
+	if(TARGET MbedTLS)
+		get_target_property(MAJOR_VERSION MbedTLS INTERFACE_MBEDTLS_MAJOR_VERSION_PROPERTY)
+		if("${MAJOR_VERSION}" STREQUAL "4")
+			target_compile_definitions(leddevice PRIVATE USE_MBEDTLS4)
+			if(CMAKE_CXX_COMPILER_ID MATCHES "MSVC")
+				target_compile_features(leddevice PRIVATE cxx_std_20)
+			endif()
+		elseif("${MAJOR_VERSION}" STREQUAL "3")
+			target_compile_definitions(leddevice PRIVATE USE_MBEDTLS3)
+			if(CMAKE_CXX_COMPILER_ID MATCHES "MSVC")
+				target_compile_features(leddevice PRIVATE cxx_std_20)
+			endif()
 		endif()
 	endif()
 endif()
@@ -136,9 +143,9 @@ if(ENABLE_DEV_WS281XPWM)
 endif()
 
 if(ENABLE_DEV_USB_HID)
-	if(APPLE)
+	if(CMAKE_SYSTEM_NAME MATCHES "Darwin")
 		find_library(SECURITY Security REQUIRED)
-	elseif(UNIX)
+	elseif(CMAKE_SYSTEM_NAME MATCHES "Linux")
 		find_package(Threads REQUIRED)
 	endif()
 
@@ -172,6 +179,9 @@ if(ENABLE_MDNS)
 endif()
 
 if(ENABLE_DEV_FTDI)
-	target_link_libraries(leddevice libftdi)
+	target_link_libraries(leddevice libftdi usb-1.0)
 endif()
 
+if(UNIX AND NOT APPLE)
+	target_link_libraries(leddevice atomic)
+endif()

@@ -10,11 +10,15 @@ enum class PixelFormat {
 	YUYV,
 	UYVY,
 	BGR16,
+	RGB24,
 	BGR24,
 	RGB32,
 	BGR32,
 	NV12,
+	NV21,
+	P030,
 	I420,
+	I422,
 	MJPEG,
 	NO_CHANGE
 };
@@ -36,6 +40,10 @@ inline PixelFormat parsePixelFormat(const QString& pixelFormat)
 	{
 		return PixelFormat::BGR16;
 	}
+	else if (format.compare("rgb24")  == 0)
+	{
+		return PixelFormat::RGB24;
+	}
 	else if (format.compare("bgr24")  == 0)
 	{
 		return PixelFormat::BGR24;
@@ -52,9 +60,17 @@ inline PixelFormat parsePixelFormat(const QString& pixelFormat)
 	{
 		return PixelFormat::I420;
 	}
+	else if (format.compare("i422")  == 0)
+	{
+		return PixelFormat::I422;
+	}
 	else if (format.compare("nv12") == 0)
 	{
 		return PixelFormat::NV12;
+	}
+	else if (format.compare("nv21") == 0)
+	{
+		return PixelFormat::NV21;
 	}
 	else if (format.compare("mjpeg")  == 0)
 	{
@@ -80,6 +96,10 @@ inline QString pixelFormatToString(const PixelFormat& pixelFormat)
 	{
 		return "BGR16";
 	}
+	else if (pixelFormat == PixelFormat::RGB24)
+	{
+		return "RGB24";
+	}
 	else if (pixelFormat == PixelFormat::BGR24)
 	{
 		return "BGR24";
@@ -96,9 +116,17 @@ inline QString pixelFormatToString(const PixelFormat& pixelFormat)
 	{
 		return "I420";
 	}
+	else if (pixelFormat == PixelFormat::I422)
+	{
+		return "I422";
+	}
 	else if (pixelFormat == PixelFormat::NV12)
 	{
 		return "NV12";
+	}
+	else if (pixelFormat == PixelFormat::NV21)
+	{
+		return "NV21";
 	}
 	else if (pixelFormat == PixelFormat::MJPEG)
 	{
@@ -115,10 +143,10 @@ inline QString pixelFormatToString(const PixelFormat& pixelFormat)
 
 enum class FlipMode
 {
+	NO_CHANGE,
 	HORIZONTAL,
 	VERTICAL,
-	BOTH,
-	NO_CHANGE
+	BOTH
 };
 
 inline FlipMode parseFlipMode(const QString& flipMode)

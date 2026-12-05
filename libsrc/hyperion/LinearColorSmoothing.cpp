@@ -1,9 +1,4 @@
-// Qt includes
-#include <QDateTime>
-#include <QTimer>
-
 #include <hyperion/LinearColorSmoothing.h>
-#include <hyperion/Hyperion.h>
 
 #include <cmath>
 #include <chrono>
@@ -17,18 +12,26 @@
 #define ALWAYS_INLINE inline
 #endif
 
+#include <QDateTime>
+#include <QTimer>
+
+#include <hyperion/Hyperion.h>
+
+Q_LOGGING_CATEGORY(smoothing, "hyperion.smoothing")
+
 /// Clamps the rounded values to the byte-interval of [0, 255].
 ALWAYS_INLINE long clampRounded(const floatT x) {
-	return std::min(255L, std::max(0L, std::lroundf(x)));
+	return static_cast<long>(qBound(0, qRound(x), 255));
 }
 
 // Constants
 namespace {
 
-const bool verbose = false;
-
 /// The number of microseconds per millisecond = 1000.
 const int64_t MS_PER_MICRO = 1000;
+
+/// The number of microseconds per second = 1000000.
+const int64_t MICROS_PER_SECOND = MS_PER_MICRO * MS_PER_MICRO;
 
 /// The number of bits that are used for shifting the fixed point values
 const int FPShift = (sizeof(uint64_t)*8 - (12 + 9));
@@ -39,90 +42,131 @@ const int SmallShiftBis = sizeof(uint8_t)*8;
 /// The number of bits that are used for shifting the fixed point values plus SmallShiftBis
 const int FPShiftSmall = (sizeof(uint64_t)*8 - (12 + 9 + SmallShiftBis));
 
-const char* SETTINGS_KEY_SMOOTHING_TYPE = "type";
+const char SETTINGS_KEY_SMOOTHING_TYPE[] = "type";
 
-const char* SETTINGS_KEY_SETTLING_TIME = "time_ms";
-const char* SETTINGS_KEY_UPDATE_FREQUENCY = "updateFrequency";
-const char* SETTINGS_KEY_OUTPUT_DELAY = "updateDelay";
+const char SETTINGS_KEY_SETTLING_TIME[] = "time_ms";
+const char SETTINGS_KEY_UPDATE_FREQUENCY[] = "updateFrequency";
+const char SETTINGS_KEY_OUTPUT_DELAY[] = "updateDelay";
 
-const char* SETTINGS_KEY_DECAY = "decay";
-const char* SETTINGS_KEY_INTERPOLATION_RATE = "interpolationRate";
-const char* SETTINGS_KEY_DITHERING = "dithering";
+const char SETTINGS_KEY_DECAY[] = "decay";
+const char SETTINGS_KEY_INTERPOLATION_RATE[] = "interpolationRate";
+const char SETTINGS_KEY_DITHERING[] = "dithering";
 
 const int64_t DEFAULT_SETTLINGTIME = 200;	// in ms
 const int DEFAULT_UPDATEFREQUENCY = 25;		// in Hz
 
 constexpr std::chrono::milliseconds DEFAULT_UPDATEINTERVALL{MS_PER_MICRO/ DEFAULT_UPDATEFREQUENCY};
 const unsigned DEFAULT_OUTPUTDEPLAY = 0;	// in frames
+
+int updateIntervalMsFromFrequency(const double frequencyHz)
+{
+	return static_cast<int>(MS_PER_MICRO / frequencyHz);
+}
+
+int64_t outputIntervalMicrosFromFrequency(const double frequencyHz)
+{
+	return static_cast<int64_t>(std::llround(MICROS_PER_SECOND / frequencyHz));
+}
+
+void sleepUntilNextAction(const int64_t now, const int64_t nextActionExpected)
+{
+	const int64_t microsTillNextAction = nextActionExpected - now;
+	const int64_t SLEEP_MAX_MICROS = 1000L; // We want to use usleep for up to 1ms
+	const int64_t SLEEP_RES_MICROS = 100L; // Expected resolution is >= 100µs on stock linux
+
+	if (microsTillNextAction > SLEEP_RES_MICROS)
+	{
+		const int64_t wait = std::min(microsTillNextAction - SLEEP_RES_MICROS, SLEEP_MAX_MICROS);
+		std::this_thread::sleep_for(std::chrono::microseconds(wait));
+	}
+}
 }
 
 using namespace hyperion;
 
-LinearColorSmoothing::LinearColorSmoothing(const QJsonDocument &config, Hyperion *hyperion)
-	: QObject(hyperion)
-	  , _log(nullptr)
-	  , _hyperion(hyperion)
-	  , _prioMuxer(_hyperion->getMuxerInstance())
-	  , _updateInterval(DEFAULT_UPDATEINTERVALL.count())
-	  , _settlingTime(DEFAULT_SETTLINGTIME)
-	  , _timer(nullptr)
-	  , _outputDelay(DEFAULT_OUTPUTDEPLAY)
-	  , _pause(false)
-	  , _currentConfigId(SmoothingConfigID::SYSTEM)
-	  , _enabled(false)
-	  , _enabledSystemCfg(false)
-	  , _smoothingType(SmoothingType::Linear)
-	  , tempValues(std::vector<uint64_t>())
+LinearColorSmoothing::LinearColorSmoothing(const QJsonObject &config, const QSharedPointer<Hyperion>& hyperionInstance)
+	: QObject()
+	, _smoothConfig(config)
+	, _log(nullptr)
+	, _hyperionWeak(hyperionInstance)
+	, _prioMuxerWeak(nullptr)
+	, _updateInterval(DEFAULT_UPDATEINTERVALL.count())
+	, _settlingTime(DEFAULT_SETTLINGTIME)
+	, _timer(nullptr)
+	, _outputDelay(DEFAULT_OUTPUTDEPLAY)
+	, _pause(false)
+	, _outputIntervalMicros(DEFAULT_UPDATEINTERVALL.count() * MS_PER_MICRO)
+	, _currentConfigId(SmoothingConfigID::SYSTEM)
+	, _enabled(false)
+	, _enabledSystemCfg(false)
+	, _smoothingType(SmoothingType::Linear)
+	, tempValues(std::vector<uint64_t>())
 {
-	QString subComponent = hyperion->property("instance").toString();
+	QString subComponent{ "__" };
+	QSharedPointer<Hyperion> hyperion = _hyperionWeak.toStrongRef();
+	if (hyperion)
+	{
+		subComponent = hyperion->property("instance").toString();
+		_prioMuxerWeak = hyperion->getMuxerInstance();
+	}
 	_log= Logger::getInstance("SMOOTHING", subComponent);
-
-	// timer
-	_timer = new QTimer(this);
-	_timer->setTimerType(Qt::PreciseTimer);
+	TRACK_SCOPE_SUBCOMPONENT();
 
 	// init cfg (default)
 	updateConfig(SmoothingConfigID::SYSTEM, DEFAULT_SETTLINGTIME, DEFAULT_UPDATEFREQUENCY, DEFAULT_OUTPUTDEPLAY);
-	handleSettingsUpdate(settings::SMOOTHING, config);
-
 	// add pause on cfg 1
 	SmoothingCfg cfg {true, 0, 0};
 	_cfgList.append(std::move(cfg));
-
-	// listen for comp changes
-	connect(_hyperion, &Hyperion::compStateChangeRequest, this, &LinearColorSmoothing::componentStateChange);
-	connect(_timer, &QTimer::timeout, this, &LinearColorSmoothing::updateLeds);
-
-	connect(_prioMuxer, &PriorityMuxer::prioritiesChanged, this, [=] (int priority){
-		const PriorityMuxer::InputInfo priorityInfo = _prioMuxer->getInputInfo(priority);
-		int smooth_cfg = priorityInfo.smooth_cfg;
-		if (smooth_cfg != _currentConfigId || smooth_cfg == SmoothingConfigID::EFFECT_DYNAMIC)
-		{
-			this->selectConfig(smooth_cfg, false);
-		}
-	});
 }
-
 LinearColorSmoothing::~LinearColorSmoothing()
 {
-	delete _timer;
+	TRACK_SCOPE_SUBCOMPONENT();
 }
 
-void LinearColorSmoothing::handleSettingsUpdate(settings::type type, const QJsonDocument &config)
+void LinearColorSmoothing::start()
 {
-	if (type == settings::type::SMOOTHING)
-	{
-		QJsonObject obj = config.object();
+	Info(_log, "LinearColorSmoothing starting...");
 
-		setEnable(obj["enable"].toBool(_enabled));
+
+	_timer.reset(new QTimer());
+	_timer->setTimerType(Qt::PreciseTimer);
+
+	//Start in pause mode, a new priority will activate smoothing (either start-effect or grabber)
+	setPause(true);
+
+	// listen for comp changes
+	QObject::connect(_hyperionWeak.toStrongRef().get(), &Hyperion::compStateChangeRequest, this, &LinearColorSmoothing::componentStateChange);
+	QObject::connect(_prioMuxerWeak.toStrongRef().get(), &PriorityMuxer::prioritiesChanged, this, &LinearColorSmoothing::handlePriorityUpdate);
+	connect(_timer.get(), &QTimer::timeout, this, &LinearColorSmoothing::updateLeds);
+
+	updateSettings(_smoothConfig);
+}
+
+void LinearColorSmoothing::stop()
+{
+	Debug(_log, "LinearColorSmoothing stopping...");
+
+	QObject::disconnect(_prioMuxerWeak.toStrongRef().get(), &PriorityMuxer::prioritiesChanged, this, &LinearColorSmoothing::handlePriorityUpdate);
+
+	setEnable(false);
+	_timer->stop();
+
+	Info(_log, "LinearColorSmoothing stopped");
+}
+
+void LinearColorSmoothing::updateSettings(const QJsonObject &config)
+{
+		setEnable(config["enable"].toBool(_enabled));
 		_enabledSystemCfg = _enabled;
 
-		int64_t settlingTime_ms = static_cast<int64_t>(obj[SETTINGS_KEY_SETTLING_TIME].toInt(DEFAULT_SETTLINGTIME));
-		int _updateInterval_ms =static_cast<int>(MS_PER_MICRO / obj[SETTINGS_KEY_UPDATE_FREQUENCY].toDouble(DEFAULT_UPDATEFREQUENCY));
+		auto settlingTime_ms = static_cast<int64_t>(config[SETTINGS_KEY_SETTLING_TIME].toInt(DEFAULT_SETTLINGTIME));
+		const double updateFrequencyHz = config[SETTINGS_KEY_UPDATE_FREQUENCY].toDouble(DEFAULT_UPDATEFREQUENCY);
+		int _updateInterval_ms = updateIntervalMsFromFrequency(updateFrequencyHz);
 
 		SmoothingCfg cfg(false, settlingTime_ms, _updateInterval_ms);
+		cfg._outputIntervalMicros = outputIntervalMicrosFromFrequency(updateFrequencyHz);
 
-		const QString typeString = obj[SETTINGS_KEY_SMOOTHING_TYPE].toString();
+		const QString typeString = config[SETTINGS_KEY_SMOOTHING_TYPE].toString();
 
 		if(typeString == SETTINGS_KEY_DECAY) {
 			cfg._type = SmoothingType::Decay;
@@ -132,11 +176,11 @@ void LinearColorSmoothing::handleSettingsUpdate(settings::type type, const QJson
 		}
 
 		cfg._pause = false;
-		cfg._outputDelay = static_cast<unsigned>(obj[SETTINGS_KEY_OUTPUT_DELAY].toInt(DEFAULT_OUTPUTDEPLAY));
+		cfg._outputDelay = static_cast<unsigned>(config[SETTINGS_KEY_OUTPUT_DELAY].toInt(DEFAULT_OUTPUTDEPLAY));
 
-		cfg._interpolationRate = obj[SETTINGS_KEY_INTERPOLATION_RATE].toDouble(DEFAULT_UPDATEFREQUENCY);
-		cfg._dithering = obj[SETTINGS_KEY_DITHERING].toBool(false);
-		cfg._decay = obj[SETTINGS_KEY_DECAY].toDouble(1.0);
+		cfg._interpolationRate = config[SETTINGS_KEY_INTERPOLATION_RATE].toDouble(DEFAULT_UPDATEFREQUENCY);
+		cfg._dithering = config[SETTINGS_KEY_DITHERING].toBool(false);
+		cfg._decay = config[SETTINGS_KEY_DECAY].toDouble(1.0);
 
 		_cfgList[SmoothingConfigID::SYSTEM] = cfg;
 		DebugIf(_enabled,_log,"%s", QSTRING_CSTR(getConfig(SmoothingConfigID::SYSTEM)));
@@ -146,10 +190,27 @@ void LinearColorSmoothing::handleSettingsUpdate(settings::type type, const QJson
 		{
 			selectConfig(SmoothingConfigID::SYSTEM, true);
 		}
+}
+
+void LinearColorSmoothing::handleSettingsUpdate(settings::type type, const QJsonDocument &config)
+{
+	if (type == settings::type::SMOOTHING)
+	{
+		updateSettings(config.object());
 	}
 }
 
-int LinearColorSmoothing::write(const std::vector<ColorRgb> &ledValues)
+void LinearColorSmoothing::handlePriorityUpdate(int priority)
+{
+	const PriorityMuxer::InputInfo priorityInfo = _prioMuxerWeak.toStrongRef()->getInputInfo(priority);
+	int smooth_cfg = priorityInfo.smooth_cfg;
+	if (smooth_cfg != _currentConfigId || smooth_cfg == SmoothingConfigID::EFFECT_DYNAMIC)
+	{
+		this->selectConfig(smooth_cfg, false);
+	}
+}
+
+int LinearColorSmoothing::write(const QVector<ColorRgb> &ledValues)
 {
 	_targetTime = micros() + (MS_PER_MICRO * _settlingTime);
 	_targetValues = ledValues;
@@ -173,7 +234,7 @@ int LinearColorSmoothing::write(const std::vector<ColorRgb> &ledValues)
 	return 0;
 }
 
-int LinearColorSmoothing::updateLedValues(const std::vector<ColorRgb> &ledValues)
+int LinearColorSmoothing::updateLedValues(const QVector<ColorRgb> &ledValues)
 {
 	int retval = 0;
 	if (!_enabled)
@@ -258,9 +319,9 @@ void LinearColorSmoothing::assembleAndDitherFrame()
 		prev.blue = static_cast<uint8_t>(ib);
 
 		// Determine the component errors
-		residualErrors[3 * i + 0] = fr - ir;
-		residualErrors[3 * i + 1] = fg - ig;
-		residualErrors[3 * i + 2] = fb - ib;
+		residualErrors[3 * i + 0] = fr - static_cast<floatT>(ir);
+		residualErrors[3 * i + 1] = fg - static_cast<floatT>(ig);
+		residualErrors[3 * i + 2] = fb - static_cast<floatT>(ib);
 	}
 }
 
@@ -289,9 +350,9 @@ void LinearColorSmoothing::assembleFrame()
 	}
 }
 
-ALWAYS_INLINE void LinearColorSmoothing::aggregateComponents(const std::vector<ColorRgb>& colors, std::vector<uint64_t>& weighted, const floatT weight) {
+ALWAYS_INLINE void LinearColorSmoothing::aggregateComponents(const QVector<ColorRgb>& colors, std::vector<uint64_t>& weighted, const floatT weight) {
 	// Determine the integer-scale by converting the weight to fixed point
-	const uint64_t scale = (static_cast<uint64_t>(1L)<<FPShift) * static_cast<double>(weight);
+	const auto scale = static_cast<uint64_t>((static_cast<uint64_t>(1L)<<FPShift) * static_cast<double>(weight));
 
 	const size_t N = colors.size();
 
@@ -352,12 +413,12 @@ void LinearColorSmoothing::interpolateFrame()
 	}
 
 	/// The inverse scaling factor for the color components, clamped to (0, 1.0]; 1.0 for fs < 1, 1 : fs otherwise
-	const floatT inv_fs = ((fs < 1.0F) ? 1.0F : 1.0F / fs) / (1 << SmallShiftBis);
+	const floatT inv_fs = ((fs < static_cast<floatT>(1.0)) ? static_cast<floatT>(1.0) : static_cast<floatT>(1.0) / fs) / (1 << SmallShiftBis);
 
 	// Normalize the mean component values for the window (fs)
 	for (size_t i = 0; i < 3 * N; ++i)
 	{
-		meanValues[i] = (tempValues[i] >> FPShiftSmall) * inv_fs;
+		meanValues[i] = static_cast<floatT>(tempValues[i] >> FPShiftSmall) * inv_fs;
 	}
 
 	_previousInterpolationTime = now;
@@ -405,26 +466,19 @@ void LinearColorSmoothing::performDecay(const int64_t now) {
 	// we have to do µsec-sleep to free CPU time; otherwise the thread would consume 100% CPU time.
 	if(_updateInterval <= 0 && !(interpolatePending || writePending)) {
 		const int64_t nextActionExpected = std::min(interpolationTarget, writeTarget);
-		const int64_t microsTillNextAction = nextActionExpected - now;
-		const int64_t SLEEP_MAX_MICROS = 1000L; // We want to use usleep for up to 1ms
-		const int64_t SLEEP_RES_MICROS = 100L; // Expected resolution is >= 100µs on stock linux
-
-		if(microsTillNextAction > SLEEP_RES_MICROS) {
-			const int64_t wait = std::min(microsTillNextAction - SLEEP_RES_MICROS, SLEEP_MAX_MICROS);
-			std::this_thread::sleep_for(std::chrono::microseconds(wait));
-		}
+		sleepUntilNextAction(now, nextActionExpected);
 	}
 
 	// Write stats every 30 sec
 	if ((now > (_renderedStatTime + 30 * 1000000)) && (_renderedCounter > _renderedStatCounter))
 	{
 		Debug(_log, "decay - rendered frames [%d] (%f/s), interpolated frames [%d] (%f/s) in [%f ms]"
-			   , _renderedCounter - _renderedStatCounter
-			   , (1.0F * (_renderedCounter - _renderedStatCounter) / ((now - _renderedStatTime) / 1000000.0F))
-			   , _interpolationCounter - _interpolationStatCounter
-			   , (1.0F * (_interpolationCounter - _interpolationStatCounter) / ((now - _renderedStatTime) / 1000000.0F))
-			   , (now - _renderedStatTime) / 1000.0F
-			   );
+			  , _renderedCounter - _renderedStatCounter
+			  , (static_cast<floatT>(1.0) * (_renderedCounter - _renderedStatCounter) / ((now - _renderedStatTime) / 1000000.0F))
+			  , _interpolationCounter - _interpolationStatCounter
+			  , (static_cast<floatT>(1.0) * (_interpolationCounter - _interpolationStatCounter) / ((now - _renderedStatTime) / 1000000.0F))
+			  , (now - _renderedStatTime) / static_cast<floatT>(1000.0)
+			  );
 		_renderedStatTime = now;
 		_renderedStatCounter = _renderedCounter;
 		_interpolationStatCounter = _interpolationCounter;
@@ -432,8 +486,20 @@ void LinearColorSmoothing::performDecay(const int64_t now) {
 }
 
 void LinearColorSmoothing::performLinear(const int64_t now) {
+	const int64_t writeTarget = _previousWriteTime + _outputIntervalMicros;
+	const bool writePending = now > writeTarget;
+
+	if (!writePending)
+	{
+		if (_updateInterval <= 0)
+		{
+			sleepUntilNextAction(now, writeTarget);
+		}
+		return;
+	}
+
 	const int64_t deltaTime = _targetTime - now;
-	const float k = 1.0F - 1.0F * deltaTime / (_targetTime - _previousWriteTime);
+	const floatT k = static_cast<floatT>(1.0) - static_cast<floatT>(1.0) * static_cast<floatT>(deltaTime) / static_cast<floatT>(_targetTime - _previousWriteTime);
 	const size_t N = _previousValues.size();
 
 	for (size_t i = 0; i < N; ++i)
@@ -445,9 +511,9 @@ void LinearColorSmoothing::performLinear(const int64_t now) {
 		const int greendif = target.green - prev.green;
 		const int bluedif  = target.blue  - prev.blue;
 
-		prev.red   += (reddif   < 0 ? -1:1) * std::ceil(k * std::abs(reddif));
-		prev.green += (greendif < 0 ? -1:1) * std::ceil(k * std::abs(greendif));
-		prev.blue  += (bluedif  < 0 ? -1:1) * std::ceil(k * std::abs(bluedif));
+		prev.red   = static_cast<uint8_t>(prev.red   + (reddif   < 0 ? -1:1) * static_cast<int>(std::ceil(k * static_cast<float>(std::abs(reddif)))));
+		prev.green = static_cast<uint8_t>(prev.green + (greendif < 0 ? -1:1) * static_cast<int>(std::ceil(k * static_cast<float>(std::abs(greendif)))));
+		prev.blue  = static_cast<uint8_t>(prev.blue  + (bluedif  < 0 ? -1:1) * static_cast<int>(std::ceil(k * static_cast<float>(std::abs(bluedif)))));
 	}
 
 	writeFrame();
@@ -464,20 +530,17 @@ void LinearColorSmoothing::updateLeds()
 		return;
 	}
 
-	switch (_smoothingType)
+	if (_smoothingType == SmoothingType::Decay)
 	{
-	case SmoothingType::Decay:
 		performDecay(now);
-		break;
-
-	case SmoothingType::Linear:
-	default:
+	}
+	else
+	{
 		performLinear(now);
-		break;
 	}
 }
 
-void LinearColorSmoothing::rememberFrame(const std::vector<ColorRgb> &ledColors)
+void LinearColorSmoothing::rememberFrame(const QVector<ColorRgb> &ledColors)
 {
 	const int64_t now = micros();
 
@@ -498,7 +561,7 @@ void LinearColorSmoothing::rememberFrame(const std::vector<ColorRgb> &ledColors)
 	}
 
 	// Append the latest frame at back of the queue
-	const REMEMBERED_FRAME frame = REMEMBERED_FRAME(now, ledColors);
+	const auto frame = REMEMBERED_FRAME(now, ledColors);
 	_frameQueue.push_back(frame);
 }
 
@@ -513,36 +576,42 @@ void LinearColorSmoothing::clearRememberedFrames()
 	tempValues.clear();
 }
 
-void LinearColorSmoothing::queueColors(const std::vector<ColorRgb> &ledColors)
+void LinearColorSmoothing::queueColors(const QVector<ColorRgb> &ledColors)
 {
-	assert (ledColors.size() > 0);
+	assert (!ledColors.empty());
 
 	if (_outputDelay == 0)
 	{
 		// No output delay => immediate write
 		if (!_pause)
 		{
-			emit _hyperion->ledDeviceData(ledColors);
-		}
-	}
-	else
-	{
-		// Push new colors in the delay-buffer
-		_outputQueue.push_back(ledColors);
-
-		// If the delay-buffer is filled pop the front and write to device
-		if (!_outputQueue.empty())
-		{
-			if (_outputQueue.size() > _outputDelay)
+			QSharedPointer<Hyperion> hyperion = _hyperionWeak.toStrongRef();
+			if (hyperion)
 			{
-				if (!_pause)
-				{
-					emit _hyperion->ledDeviceData(_outputQueue.front());
-				}
-				_outputQueue.pop_front();
+				emit hyperion->ledDeviceData(ledColors);
 			}
 		}
+		return;
 	}
+
+	// Push new colors in the delay-buffer
+	_outputQueue.push_back(ledColors);
+
+	// If the delay-buffer is filled pop the front and write to device
+	if (_outputQueue.size() <= _outputDelay)
+	{
+		return;
+	}
+
+	if (!_pause)
+	{
+		QSharedPointer<Hyperion> hyperion = _hyperionWeak.toStrongRef();
+		if (hyperion)
+		{
+			emit hyperion->ledDeviceData(_outputQueue.front());
+		}
+	}
+	_outputQueue.pop_front();
 }
 
 void LinearColorSmoothing::clearQueuedColors()
@@ -573,7 +642,11 @@ void LinearColorSmoothing::setEnable(bool enable)
 			clearQueuedColors();
 		}
 		// update comp register
-		_hyperion->setNewComponentState(hyperion::COMP_SMOOTHING, enable);
+		QSharedPointer<Hyperion> hyperion = _hyperionWeak.toStrongRef();
+		if (hyperion)
+		{
+			hyperion->setNewComponentState(hyperion::COMP_SMOOTHING, enable);
+		}
 	}
 }
 
@@ -587,16 +660,18 @@ unsigned LinearColorSmoothing::addConfig(int settlingTime_ms, double ledUpdateFr
 	SmoothingCfg cfg {
 		false,
 		settlingTime_ms,
-		static_cast<int>(MS_PER_MICRO / ledUpdateFrequency_hz),
+		updateIntervalMsFromFrequency(ledUpdateFrequency_hz),
 		SmoothingType::Linear,
 		ledUpdateFrequency_hz,
 		updateDelay
 	};
+	cfg._outputIntervalMicros = outputIntervalMicrosFromFrequency(ledUpdateFrequency_hz);
 	_cfgList.append(std::move(cfg));
+	auto cfgID = static_cast<unsigned>(_cfgList.count() - 1);
 
-	DebugIf(verbose && _enabled, _log,"%s", QSTRING_CSTR(getConfig(_cfgList.count()-1)));
+	qCDebug(smoothing) << "Added new smoothing config id" << cfgID << ":" << getConfig(cfgID);
 
-	return _cfgList.count() - 1;
+	return cfgID;
 }
 
 unsigned LinearColorSmoothing::updateConfig(int cfgID, int settlingTime_ms, double ledUpdateFrequency_hz, unsigned updateDelay)
@@ -607,11 +682,12 @@ unsigned LinearColorSmoothing::updateConfig(int cfgID, int settlingTime_ms, doub
 		SmoothingCfg cfg {
 			false,
 			settlingTime_ms,
-			static_cast<int>(MS_PER_MICRO / ledUpdateFrequency_hz),
+			updateIntervalMsFromFrequency(ledUpdateFrequency_hz),
 			SmoothingType::Linear,
 			ledUpdateFrequency_hz,
 			updateDelay
 		};
+		cfg._outputIntervalMicros = outputIntervalMicrosFromFrequency(ledUpdateFrequency_hz);
 		_cfgList[updatedCfgID] = cfg;
 		Debug(_log,"%s", QSTRING_CSTR(getConfig(updatedCfgID)));
 	}
@@ -629,82 +705,80 @@ bool LinearColorSmoothing::selectConfig(int cfgID, bool force)
 		return true;
 	}
 
-	if (cfgID < _cfgList.count() )
+	if (cfgID >= _cfgList.count() )
 	{
-		_smoothingType = _cfgList[cfgID]._type;
-		_settlingTime = _cfgList[cfgID]._settlingTime;
-		_outputDelay = _cfgList[cfgID]._outputDelay;
-		_pause = _cfgList[cfgID]._pause;
-		_outputIntervalMicros = int64_t(1000000.0 / _updateInterval); // 1s = 1e6 µs
-		_interpolationRate = _cfgList[cfgID]._interpolationRate;
-		_interpolationIntervalMicros = int64_t(1000000.0 / _interpolationRate);
-		_dithering = _cfgList[cfgID]._dithering;
-		_decay = _cfgList[cfgID]._decay;
-		_invWindow = 1.0F / (MS_PER_MICRO * _settlingTime);
-
-		// Set _weightFrame based on the given decay
-		const float decay = _decay;
-		const floatT inv_window = _invWindow;
-
-		// For decay != 1 use power-based approach for calculating the moving average values
-		if(std::abs(decay - 1.0F) > std::numeric_limits<float>::epsilon()) {
-			// Exponential Decay
-			_weightFrame = [inv_window,decay](const int64_t fs, const int64_t fe, const int64_t ws) {
-				const floatT s = (fs - ws) * inv_window;
-				const floatT t = (fe - ws) * inv_window;
-
-				return (decay + 1) * (std::pow(t, decay) - std::pow(s, decay));
-			};
-		} else {
-			// For decay == 1 use linear interpolation of the moving average values
-			// Linear Decay
-			_weightFrame = [inv_window](const int64_t fs, const int64_t fe, const int64_t /*ws*/) {
-				// Linear weighting = (end - start) * scale
-				return static_cast<floatT>((fe - fs) * inv_window);
-			};
-		}
-
-		_renderedStatTime = micros();
-		_renderedCounter = 0;
-		_renderedStatCounter = 0;
-		_interpolationCounter = 0;
-		_interpolationStatCounter = 0;
-
-		//Enable smoothing for effects with smoothing
-		if (cfgID >= SmoothingConfigID::EFFECT_DYNAMIC)
-		{
-			Debug(_log,"Run Effect with Smoothing enabled");
-			_enabledSystemCfg = _enabled;
-			setEnable(true);
-		}
-		else
-		{
-			// Restore enabled state after running an effect with smoothing
-			setEnable(_enabledSystemCfg);
-		}
-
-		if (_cfgList[cfgID]._updateInterval != _updateInterval)
-		{
-
-			_timer->stop();
-			_updateInterval = _cfgList[cfgID]._updateInterval;
-			if (this->enabled())
-			{
-				if (!_pause && !_targetValues.empty())
-				{
-					_timer->start(_updateInterval);
-				}
-			}
-		}
-		_currentConfigId = cfgID;
-		DebugIf(_enabled, _log,"%s", QSTRING_CSTR(getConfig(_currentConfigId)));
-
-		return true;
+		// reset to default
+		_currentConfigId = SmoothingConfigID::SYSTEM;
+		return false;
 	}
 
-	// reset to default
-	_currentConfigId = SmoothingConfigID::SYSTEM;
-	return false;
+	_smoothingType = _cfgList[cfgID]._type;
+	_settlingTime = _cfgList[cfgID]._settlingTime;
+	_outputDelay = _cfgList[cfgID]._outputDelay;
+	_pause = _cfgList[cfgID]._pause;
+	_outputIntervalMicros = _cfgList[cfgID]._outputIntervalMicros;
+	_interpolationRate = _cfgList[cfgID]._interpolationRate;
+	_interpolationIntervalMicros = int64_t(MICROS_PER_SECOND / _interpolationRate);
+	_dithering = _cfgList[cfgID]._dithering;
+	_decay = static_cast<floatT>(_cfgList[cfgID]._decay);
+	_invWindow = static_cast<floatT>(1.0) / (MS_PER_MICRO * static_cast<floatT>(_settlingTime));
+
+	// Set _weightFrame based on the given decay
+	const floatT decay = _decay;
+	const floatT inv_window = _invWindow;
+
+	// For decay != 1 use power-based approach for calculating the moving average values
+	if(std::abs(decay - static_cast<floatT>(1.0)) > std::numeric_limits<floatT>::epsilon()) {
+		// Exponential Decay
+		_weightFrame = [inv_window,decay](const int64_t fs, const int64_t fe, const int64_t ws) {
+			const floatT s = static_cast<floatT>(fs - ws) * inv_window;
+			const floatT t = static_cast<floatT>(fe - ws) * inv_window;
+
+			return (decay + floatT(1)) * (std::pow(t, decay) - std::pow(s, decay));
+		};
+	} 
+	else 
+	{
+		// For decay == 1 use linear interpolation of the moving average values
+		// Linear Decay
+		_weightFrame = [inv_window](const int64_t fs, const int64_t fe, const int64_t /*ws*/) {
+			// Linear weighting = (end - start) * scale
+			return (static_cast<floatT>(fe) - static_cast<floatT>(fs)) * inv_window;
+		};
+	}
+
+	_renderedStatTime = micros();
+	_renderedCounter = 0;
+	_renderedStatCounter = 0;
+	_interpolationCounter = 0;
+	_interpolationStatCounter = 0;
+
+	//Enable smoothing for effects with smoothing
+	if (cfgID >= SmoothingConfigID::EFFECT_DYNAMIC)
+	{
+		Debug(_log,"Run Effect with Smoothing enabled");
+		_enabledSystemCfg = _enabled;
+		setEnable(true);
+	}
+	else
+	{
+		// Restore enabled state after running an effect with smoothing
+		setEnable(_enabledSystemCfg);
+	}
+
+	if (_cfgList[cfgID]._updateInterval != _updateInterval)
+	{
+		_timer->stop();
+		_updateInterval = _cfgList[cfgID]._updateInterval;
+		if (this->enabled() && !_pause && !_targetValues.empty())
+		{
+			_timer->start(_updateInterval);
+		}
+	}
+	_currentConfigId = cfgID;
+	DebugIf(_enabled, _log,"%s", QSTRING_CSTR(getConfig(_currentConfigId)));
+
+	return true;
 }
 
 QString LinearColorSmoothing::getConfig(int cfgID)
@@ -722,7 +796,7 @@ QString LinearColorSmoothing::getConfig(int cfgID)
 		switch (cfg._type) {
 		case SmoothingType::Decay:
 		{
-			const double thalf = (1.0-std::pow(1.0/2, 1.0/_decay))*_settlingTime;
+			const double thalf = (1.0-std::pow(1.0/2, 1.0/_decay))*static_cast<double>(_settlingTime);
 			configText += QString (", Interpolation rate: %1Hz, Dithering: %2, decay: %3 -> Halftime: %4ms")
 						  .arg(cfg._interpolationRate,0,'f',2)
 						  .arg((cfg._dithering) ? "true" : "false")
@@ -733,10 +807,12 @@ QString LinearColorSmoothing::getConfig(int cfgID)
 
 		case SmoothingType::Linear:
 		{
+			const double updateIntervalMs = static_cast<double>(cfg._outputIntervalMicros) / MS_PER_MICRO;
+			const double updateFrequencyHz = static_cast<double>(MICROS_PER_SECOND) / static_cast<double>(cfg._outputIntervalMicros);
 			configText += QString (", Settling time: %1ms, Interval: %2ms (%3Hz)")
 						  .arg(cfg._settlingTime)
-						  .arg(cfg._updateInterval)
-						  .arg(int(MS_PER_MICRO/cfg._updateInterval));
+					  .arg(updateIntervalMs, 0, 'f', 2)
+					  .arg(updateFrequencyHz, 0, 'f', 2);
 			break;
 		}
 		}
@@ -749,22 +825,24 @@ QString LinearColorSmoothing::getConfig(int cfgID)
 }
 
 LinearColorSmoothing::SmoothingCfg::SmoothingCfg() :
-	  _pause(false),
-	  _settlingTime(DEFAULT_SETTLINGTIME),
-	  _updateInterval(DEFAULT_UPDATEFREQUENCY),
-	  _type(SmoothingType::Linear)
+	_pause(false),
+	_settlingTime(DEFAULT_SETTLINGTIME),
+	_updateInterval(DEFAULT_UPDATEINTERVALL.count()),
+	_outputIntervalMicros(DEFAULT_UPDATEINTERVALL.count() * MS_PER_MICRO),
+	_type(SmoothingType::Linear)
 {
 }
 
 LinearColorSmoothing::SmoothingCfg::SmoothingCfg(bool pause, int64_t settlingTime, int updateInterval, SmoothingType type, double interpolationRate, unsigned outputDelay, bool dithering, double decay) :
-	  _pause(pause),
-	  _settlingTime(settlingTime),
-	  _updateInterval(updateInterval),
-	  _type(type),
-	  _interpolationRate(interpolationRate),
-	  _outputDelay(outputDelay),
-	  _dithering(dithering),
-	  _decay(decay)
+	_pause(pause),
+	_settlingTime(settlingTime),
+	_updateInterval(updateInterval),
+	_outputIntervalMicros(updateInterval * MS_PER_MICRO),
+	_type(type),
+	_interpolationRate(interpolationRate),
+	_outputDelay(outputDelay),
+	_dithering(dithering),
+	_decay(decay)
 {
 }
 

@@ -17,7 +17,6 @@ public:
 	VideoWrapper();
 	~VideoWrapper() override;
 
-	void setStrictDeviceNameMatching(bool strict) { _grabber.setStrictDeviceNameMatching(strict); }
 
 public slots:
 	bool start() override;

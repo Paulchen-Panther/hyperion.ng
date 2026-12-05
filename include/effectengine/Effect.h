@@ -12,8 +12,9 @@
 #include <utils/Image.h>
 
 #include <atomic>
+#include <QScopedPointer>
 
-class IHyperion;
+class Hyperion;
 class Logger;
 
 class Effect : public QThread
@@ -24,13 +25,13 @@ public:
 
 	friend class EffectModule;
 
-	Effect(IHyperion* hyperion
-				, int priority
-				, int timeout
-				, const QString &script
-				, const QString &name
-				, const QJsonObject &args = QJsonObject()
-				, const QString &imageData = ""
+	Effect(const QSharedPointer<Hyperion>& hyperionInstance
+		, int priority
+		, int timeout
+		, const QString& script
+		, const QString& name
+		, const QJsonObject& args = QJsonObject()
+		, const QString& imageData = ""
 	);
 	~Effect() override;
 
@@ -42,7 +43,7 @@ public:
 	/// @brief Set manual interruption to true,
 	///        Note: DO NOT USE QThread::interruption!
 	///
-	void requestInterruption() { _interupt = true; }
+	void requestInterruption() { _interupt = true; } // NOSONAR - QThread::requestInterruption is not used to avoid confusion with the effect's own interruption mechanism
 
 	///
 	/// @brief Check an interruption was requested.
@@ -51,7 +52,7 @@ public:
 	///
 	/// @return    The flag state
 	///
-	bool isInterruptionRequested();
+	bool isInterruptionRequested() const; // NOSONAR - QThread::requestInterruption is not used to avoid confusion with the effect's own interruption mechanism
 
 	///
 	/// @brief Get the remaining timeout, or indication it is endless
@@ -64,20 +65,28 @@ public:
 	QString getScript() const { return _script; }
 	QString getName() const { return _name; }
 
-	int getTimeout() const {return _timeout; }
+	int getTimeout() const { return _timeout; }
 	bool isEndless() const { return _isEndless; }
 
 	QJsonObject getArgs() const { return _args; }
 
+public slots:
+
+	///
+	/// @brief Stop the effect (triggers its interruption)
+	///
+	void stop();
+
 signals:
-	void setInput(int priority, const std::vector<ColorRgb> &ledColors, int timeout_ms, bool clearEffect);
-	void setInputImage(int priority, const Image<ColorRgb> &image, int timeout_ms, bool clearEffect);
+	void setInput(int priority, const QVector<ColorRgb>& ledColors, int timeout_ms, bool clearEffect);
+	void setInputImage(int priority, const Image<ColorRgb>& image, int timeout_ms, bool clearEffect);
 
 private:
-	void setModuleParameters();
+	bool setModuleParameters();
 	void addImage();
 
-	IHyperion* _hyperion;
+	/// Hyperion instance pointer
+	QWeakPointer<Hyperion> _hyperionWeak;
 
 	const int _priority;
 
@@ -95,12 +104,15 @@ private:
 	/// Buffer for colorData
 	QVector<ColorRgb> _colors;
 
-	Logger *_log;
+		/// Logger instance
+	QSharedPointer<Logger> _log;
 	// Reflects whenever this effects should interrupt (timeout or external request)
-	std::atomic<bool> _interupt {};
+	std::atomic<bool> _interupt{};
 
 	QSize           _imageSize;
 	QImage          _image;
-	QPainter       *_painter;
+	QScopedPointer<QPainter> _painter;
 	QVector<QImage> _imageStack;
+
+	double	_lowestUpdateIntervalInSeconds;
 };

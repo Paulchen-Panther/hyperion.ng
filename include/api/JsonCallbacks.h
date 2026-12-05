@@ -8,12 +8,20 @@
 #include <QObject>
 #include <QJsonObject>
 #include <QSet>
+#include <QSharedPointer>
+#include <QWeakPointer>
+#include <QElapsedTimer>
+#include <QLoggingCategory>
 
 #include <utils/Components.h>
 #include <utils/VideoMode.h>
 #include <utils/settings.h>
 #include <hyperion/AuthManager.h>
 #include <hyperion/PriorityMuxer.h>
+
+Q_DECLARE_LOGGING_CATEGORY(api_callback_msg);
+Q_DECLARE_LOGGING_CATEGORY(api_callback_image);
+Q_DECLARE_LOGGING_CATEGORY(api_callback_leds);
 
 class Hyperion;
 class ComponentRegister;
@@ -24,7 +32,8 @@ class JsonCallbacks : public QObject
 	Q_OBJECT
 
 public:
-	JsonCallbacks(Logger* log, const QString& peerAddress, QObject* parent);
+	JsonCallbacks(QSharedPointer<Logger> log, const QString& peerAddress, QObject* parent);
+	~JsonCallbacks() override;
 
 	///
 	/// @brief Subscribe to future data updates given by cmd
@@ -35,7 +44,7 @@ public:
 
 	///
 	/// @brief Subscribe to future data updates given by subscription list
-	/// @param type   Array of subscriptionsm
+	/// @param type   Array of subscriptions, an empty array subscribes to all updates
 	///
 	QStringList subscribe(const QJsonArray& subscriptions);
 
@@ -55,7 +64,7 @@ public:
 
 	///
 	/// @brief Unsubscribe to future data updates given by subscription list
-	/// @param type   Array of subscriptions
+	/// @param type   Array of subscriptions, an empty array will unsubcribe all current subscriptions
 	///
 	QStringList unsubscribe(const QJsonArray& subscriptions);
 
@@ -86,14 +95,14 @@ public:
 	///
 	/// @brief Re-apply all current subs to a new Hyperion instance, the connections to the old instance will be dropped
 	///
-	void setSubscriptionsTo(Hyperion* hyperion);
+	void setSubscriptionsTo(quint8 instanceID);
 
 signals:
 	///
 	/// @brief Emits whenever a new json mesage callback is ready to send
 	/// @param The JsonObject message
 	///
-	void newCallback(QJsonObject);
+	void callbackReady(QJsonObject);
 
 private slots:
 	///
@@ -159,13 +168,13 @@ private slots:
 	/// @brief Is called whenever the current Hyperion instance pushes new led raw values (if enabled)
 	/// @param ledColors  The current led colors
 	///
-	void handleLedColorUpdate(const std::vector<ColorRgb> &ledColors);
+	void handleLedColorUpdate(const QVector<ColorRgb>& ledColors);
 
 	///
 	/// @brief Is called whenever the current Hyperion instance pushes new image update (if enabled)
 	/// @param image  The current image
 	///
-	void handleImageUpdate(const Image<ColorRgb> &image);
+	void handleImageUpdate(const Image<ColorRgb>& image);
 
 	///
 	/// @brief Process and push new log messages from logger (if enabled)
@@ -178,26 +187,68 @@ private slots:
 	///
 	void handleEventUpdate(const Event &event);
 
+	///
+	/// @brief Handle whenever the state of a instance (HyperionIManager) changes according to enum instanceState
+	/// @param instaneState  A state from enum
+	/// @param instanceId    The index of instance
+	/// @param name          The name of the instance, just available with H_CREATED
+	///
+	void handleInstanceStateChange(InstanceState state, quint8 instanceId, const QString &name = QString());
+
+	///
+	/// @brief Process image updates requested.
+	///
+	void processImageUpdate();
+
+	///
+	/// @brief Process LED updates requested.
+	///
+	void processLedUpdate();
+
 private:
 
 	/// construct callback msg
 	void doCallback(Subscription::Type cmd, const QVariant& data);
+	void doCallback(Subscription::Type cmd, const QJsonArray& data);
+	void doCallback(Subscription::Type cmd, const QJsonObject& data);
 
-	Logger *_log;
-	Hyperion* _hyperion;
+	QSharedPointer<Logger> _log;
+	quint8 _instanceID;
+	QWeakPointer<Hyperion> _hyperionWeak;
+	QWeakPointer<HyperionIManager> _instanceManagerWeak;
 
 	/// The peer address of the client
 	QString _peerAddress;
 
 	/// pointer of comp register
-	ComponentRegister* _componentRegister;
+	QWeakPointer<ComponentRegister> _componentRegisterWeak;
 
 	/// priority muxer instance
-	PriorityMuxer* _prioMuxer;
+	QWeakPointer<PriorityMuxer> _prioMuxerWeak;
 
 	/// contains active subscriptions
 	QSet<Subscription::Type> _subscribedCommands;
 
 	/// flag to determine state of log streaming
 	bool _islogMsgStreamingActive;
+
+	std::atomic<bool> _ledColorsUpdatePending{ false };
+	// The mutex protects the data buffer.
+	QMutex _ledColorsBufferMutex;
+	QVector<ColorRgb> _ledColorsUpdateBuffer;
+
+	QElapsedTimer _ledUpdateTimer;
+	/// Timestamp of last led update
+	qint64 _lastLedUpdateTime;
+
+	std::atomic<bool> _imageUpdatePending{ false };
+	// The mutex protects the data buffer.
+	QMutex _imageBufferMutex;
+	Image<ColorRgb> _imageUpdateBuffer;	
+
+	QElapsedTimer _imageUpdateTimer;
+	/// Timestamp of last image update
+	qint64 _lastImageUpdateTime;
+
+	bool _isImageSizeLimited;
 };

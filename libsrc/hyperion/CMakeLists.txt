@@ -1,32 +1,10 @@
-# Priority muxer, independent of the hyperion target
-add_library(priority-muxer
-	${CMAKE_SOURCE_DIR}/include/hyperion/PriorityMuxer.h
-	${CMAKE_SOURCE_DIR}/libsrc/hyperion/PriorityMuxer.cpp
-)
-
-target_link_libraries(priority-muxer
-	hyperion-utils
-	Qt${QT_VERSION_MAJOR}::Core
-)
-
-# Abstract Hyperion instance interface, so that components don't need to link the hyperion target
-add_library(hyperion-interface
-	${CMAKE_SOURCE_DIR}/include/hyperion/IHyperion.h
-	${CMAKE_SOURCE_DIR}/libsrc/hyperion/IHyperion.cpp
-)
-
-target_link_libraries(hyperion-interface
-	priority-muxer
-	hyperion-utils
-	Qt${QT_VERSION_MAJOR}::Core
-)
-
 add_library(hyperion
 	# Authorization Manager
 	${CMAKE_SOURCE_DIR}/include/hyperion/AuthManager.h
 	${CMAKE_SOURCE_DIR}/libsrc/hyperion/AuthManager.cpp
 	# Background Effect Handler
 	${CMAKE_SOURCE_DIR}/include/hyperion/BGEffectHandler.h
+	${CMAKE_SOURCE_DIR}/libsrc/hyperion/BGEffectHandler.cpp
 	# Capture Control class
 	${CMAKE_SOURCE_DIR}/include/hyperion/CaptureCont.h
 	${CMAKE_SOURCE_DIR}/libsrc/hyperion/CaptureCont.cpp
@@ -57,24 +35,24 @@ add_library(hyperion
 	# Led Color Transform
 	${CMAKE_SOURCE_DIR}/include/hyperion/MultiColorAdjustment.h
 	${CMAKE_SOURCE_DIR}/libsrc/hyperion/MultiColorAdjustment.cpp
-	# Utility methods for Hyperion class
-	${CMAKE_SOURCE_DIR}/include/hyperion/HyperionUtils.h
+	# Priority Muxer
+	${CMAKE_SOURCE_DIR}/include/hyperion/PriorityMuxer.h
+	${CMAKE_SOURCE_DIR}/libsrc/hyperion/PriorityMuxer.cpp
 	# Settings Manager
 	${CMAKE_SOURCE_DIR}/include/hyperion/SettingsManager.h
 	${CMAKE_SOURCE_DIR}/libsrc/hyperion/SettingsManager.cpp
 )
 
 target_link_libraries(hyperion
-	hyperion-interface
-	priority-muxer
-	blackborder
 	grabber-base
-	events
-	hyperion-utils
 	hyperion-utils::schema-checker
 	hyperion-utils::qstring_utils
+	blackborder
+	events
+	hyperion-utils
 	leddevice
 	database
+	grabber
 )
 
 if(ENABLE_BOBLIGHT_SERVER)

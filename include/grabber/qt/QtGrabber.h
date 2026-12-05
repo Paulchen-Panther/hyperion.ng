@@ -15,7 +15,7 @@ class QtGrabber : public Grabber
 {
 public:
 
-	QtGrabber(int display=0, int cropLeft=0, int cropRight=0, int cropTop=0, int cropBottom=0);
+	explicit QtGrabber(int display=0, int cropLeft=0, int cropRight=0, int cropTop=0, int cropBottom=0);
 
 	~QtGrabber() override;
 
@@ -26,7 +26,7 @@ public:
 	/// @param[out] image  The snapped screenshot (should be initialized with correct width and
 	/// height)
 	///
-	int grabFrame(Image<ColorRgb> & image);
+	int grabFrame(Image<ColorRgb> & image, bool forceUpdate = false) override;
 
 	///
 	/// @brief Set a new video mode
@@ -73,6 +73,13 @@ public:
 	bool setupDisplay();
 
 	///
+	/// @brief Determine if the grabber is available.
+	///
+	/// @return true, on success (i.e. Window Manager is not Wayland), else false
+	///
+	bool isAvailable(bool logError = false) override;
+
+	///
 	/// @brief Opens the input device.
 	///
 	/// @return Zero, on success (i.e. device is ready), else negative
@@ -91,10 +98,16 @@ public:
 private slots:
 
 	///
-	/// @brief is called whenever the current _screen changes it's geometry
+	/// @brief is called whenever the current screen changes it's geometry
 	/// @param geo   The new geometry
 	///
 	void geometryChanged(const QRect &geo);
+
+	///
+	/// @brief is called whenever the current pixel ratio changed
+	/// @param dpi The new dots per inch
+	///
+	void pixelRatioChanged(qreal dpi);
 
 private:
 
@@ -102,6 +115,8 @@ private:
 	/// @brief Is called whenever we need new screen dimension calculations based on window geometry
 	///
 	int updateScreenDimensions(bool force);
+
+	bool resetDeviceAndCapture();
 
 	///
 	/// @brief free the _screen pointer
@@ -123,6 +138,4 @@ private:
 
 	QScreen* _screen;
 	bool _isVirtual;
-
-	Logger * _logger;
 };

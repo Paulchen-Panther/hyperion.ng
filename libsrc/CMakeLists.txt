@@ -8,11 +8,11 @@ if(ENABLE_BOBLIGHT_SERVER)
 endif()
 
 if(ENABLE_FLATBUF_SERVER OR ENABLE_FLATBUF_CONNECT)
-add_subdirectory(flatbufserver)
+	add_subdirectory(flatbufserver)
 endif()
 
 if(ENABLE_PROTOBUF_SERVER)
-add_subdirectory(protoserver)
+	add_subdirectory(protoserver)
 endif()
 
 if(ENABLE_FORWARDER)
@@ -38,8 +38,8 @@ if(ENABLE_MDNS)
 endif()
 
 if(ENABLE_EFFECTENGINE)
-	add_subdirectory(python)
 	add_subdirectory(effectengine)
+	add_subdirectory(python)
 endif()
 
 if(ENABLE_EXPERIMENTAL)

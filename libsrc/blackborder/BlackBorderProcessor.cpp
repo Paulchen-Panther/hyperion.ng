@@ -1,14 +1,16 @@
 #include <iostream>
 #include <cmath>
 
+#include <hyperion/Hyperion.h>
+
 // Blackborder includes
 #include <blackborder/BlackBorderProcessor.h>
 
 using namespace hyperion;
 
-BlackBorderProcessor::BlackBorderProcessor(quint8 instanceIndex, QObject* parent)
+BlackBorderProcessor::BlackBorderProcessor(const QSharedPointer<Hyperion>& hyperionInstance, QObject* parent)
 	: QObject(parent)
-	, _instanceIndex(instanceIndex)
+	, _hyperionWeak(hyperionInstance)
 	, _enabled(false)
 	, _unknownSwitchCnt(600)
 	, _borderSwitchCnt(50)
@@ -16,39 +18,77 @@ BlackBorderProcessor::BlackBorderProcessor(quint8 instanceIndex, QObject* parent
 	, _blurRemoveCnt(1)
 	, _detectionMode("default")
 	, _detector(nullptr)
-	, _currentBorder({true, -1, -1})
-	, _previousDetectedBorder({true, -1, -1})
+	, _currentBorder({ true, -1, -1 })
+	, _previousDetectedBorder({ true, -1, -1 })
 	, _consistentCnt(0)
 	, _inconsistentCnt(10)
 	, _oldThreshold(-0.1)
 	, _hardDisabled(false)
 	, _userEnabled(false)
 {
+	QString subComponent{ "__" };
+
+	QSharedPointer<Hyperion> hyperion = _hyperionWeak.toStrongRef();
+	if (hyperion)
+	{
+		subComponent = hyperion->property("instance").toString();
+		_log = Logger::getInstance("BLACKBORDER", subComponent);
+	}
+	TRACK_SCOPE_SUBCOMPONENT();
+
+	if (hyperion)
+	{
+
+		// init
+		handleSettingsUpdate(settings::BLACKBORDER, _hyperionWeak.toStrongRef()->getSetting(settings::BLACKBORDER));
+
+		// listen for settings updates
+		connect(hyperion.get(), &Hyperion::settingsChanged, this, &BlackBorderProcessor::handleSettingsUpdate);
+
+		// listen for component state changes
+		connect(hyperion.get(), &Hyperion::compStateChangeRequest, this, &BlackBorderProcessor::handleCompStateChangeRequest);
+	}
+
 	_detector = std::make_unique<BlackBorderDetector>(_oldThreshold);
+}
+
+BlackBorderProcessor::~BlackBorderProcessor()
+{
+ 	TRACK_SCOPE_SUBCOMPONENT();
 }
 
 void BlackBorderProcessor::handleSettingsUpdate(settings::type type, const QJsonDocument& config)
 {
 	if(type == settings::BLACKBORDER)
 	{
-		const QJsonObject& obj = config.object();
-		_unknownSwitchCnt = obj["unknownFrameCnt"].toInt(600);
-		_borderSwitchCnt = obj["borderFrameCnt"].toInt(50);
-		_maxInconsistentCnt = obj["maxInconsistentCnt"].toInt(10);
-		_blurRemoveCnt = obj["blurRemoveCnt"].toInt(1);
-		_detectionMode = obj["mode"].toString("default");
-		const double newThreshold = obj["threshold"].toDouble(5.0) / 100.0;
-
-		if (fabs(_oldThreshold - newThreshold) > std::numeric_limits<double>::epsilon())
+		QSharedPointer<Hyperion> hyperion = _hyperionWeak.toStrongRef();
+		if (!hyperion.isNull() && hyperion->isComponentEnabled(COMP_BLACKBORDER) == -1)
 		{
-			_oldThreshold = newThreshold;
-			_detector = std::make_unique<BlackBorderDetector>(_oldThreshold);
+			//Disable, if service is not available
+			_enabled = false;
+			_userEnabled = false;
 		}
+		else
+		{
+			const QJsonObject& obj = config.object();
+			_unknownSwitchCnt = obj["unknownFrameCnt"].toInt(600);
+			_borderSwitchCnt = obj["borderFrameCnt"].toInt(50);
+			_maxInconsistentCnt = obj["maxInconsistentCnt"].toInt(10);
+			_blurRemoveCnt = obj["blurRemoveCnt"].toInt(1);
+			_detectionMode = obj["mode"].toString("default");
+			const double newThreshold = obj["threshold"].toDouble(5.0) / 100.0;
 
-		Debug(Logger::getInstance("BLACKBORDER", "I"+QString::number(_instanceIndex)), "Set mode to: %s", QSTRING_CSTR(_detectionMode));
+			if (fabs(_oldThreshold - newThreshold) > std::numeric_limits<double>::epsilon())
+			{
+				_oldThreshold = newThreshold;
+				_detector = std::make_unique<BlackBorderDetector>(_oldThreshold);
+			}
 
-		// eval the comp state
-		handleCompStateChangeRequest(hyperion::COMP_BLACKBORDER, obj["enable"].toBool(true));
+			Debug(_log, "Set mode to: %s", QSTRING_CSTR(_detectionMode));
+
+			// eval the comp state
+			handleCompStateChangeRequest(hyperion::COMP_BLACKBORDER, obj["enable"].toBool(true));
+		}
 	}
 }
 
@@ -68,14 +108,12 @@ void BlackBorderProcessor::handleCompStateChangeRequest(hyperion::Components com
 			_enabled = enable;
 		}
 
-		emit componentStateChanged(hyperion::COMP_BLACKBORDER, enable);
+		QSharedPointer<Hyperion> hyperion = _hyperionWeak.toStrongRef();
+		if (hyperion)
+		{
+			hyperion->setNewComponentState(hyperion::COMP_BLACKBORDER, enable);
+		}
 	}
-}
-
-void BlackBorderProcessor::setServiceUnavailable()
-{
-	_enabled = false;
-	_userEnabled = false;
 }
 
 void BlackBorderProcessor::setHardDisable(bool disable)

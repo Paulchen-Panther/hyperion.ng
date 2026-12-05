@@ -1,6 +1,8 @@
 #include <hyperion/Grabber.h>
 #include <hyperion/GrabberWrapper.h>
 
+const QJsonArray Grabber::DEFAULT_SUPPORTED_FPS_LIST = {{ 1, 5, 10, 15, 20, 25, 30, 40, 50, 60 }};
+
 Grabber::Grabber(const QString& grabberName, int cropLeft, int cropRight, int cropTop, int cropBottom)
 	: _grabberName(grabberName)
 	, _log(Logger::getInstance(_grabberName.toUpper()))
@@ -13,16 +15,24 @@ Grabber::Grabber(const QString& grabberName, int cropLeft, int cropRight, int cr
 	, _height(0)
 	, _fps(GrabberWrapper::DEFAULT_RATE_HZ)
 	, _fpsSoftwareDecimation(0)
+	, _fpsSupportedList (DEFAULT_SUPPORTED_FPS_LIST)
 	, _input(-1)
 	, _cropLeft(0)
 	, _cropRight(0)
 	, _cropTop(0)
 	, _cropBottom(0)
+	, _isCropping(false)
 	, _isAvailable(true)
 	, _isEnabled(true)
 	, _isDeviceInError(false)
 {
+	TRACK_SCOPE();
 	Grabber::setCropping(cropLeft, cropRight, cropTop, cropBottom);
+}
+
+Grabber::~Grabber()
+{
+	TRACK_SCOPE();
 }
 
 void Grabber::setEnabled(bool enable)
@@ -34,7 +44,6 @@ void Grabber::setEnabled(bool enable)
 void Grabber::setInError(const QString& errorMsg)
 {
 	_isDeviceInError = true;
-	_isEnabled = false;
 
 	Error(_log, "Grabber disabled, device '%s' signals error: '%s'", QSTRING_CSTR(_grabberName), QSTRING_CSTR(errorMsg));
 }
@@ -86,13 +95,10 @@ void Grabber::setFlipMode(FlipMode mode)
 
 void Grabber::setCropping(int cropLeft, int cropRight, int cropTop, int cropBottom)
 {
-	if (_width>0 && _height>0)
+	if ((_width>0) && (_height>0) && (cropLeft + cropRight >= _width || cropTop + cropBottom >= _height))
 	{
-		if (cropLeft + cropRight >= _width || cropTop + cropBottom >= _height)
-		{
-			Error(_log, "Rejecting invalid crop values: left: %d, right: %d, top: %d, bottom: %d, higher than height/width %d/%d", cropLeft, cropRight, cropTop, cropBottom, _height, _width);
-			return;
-		}
+		Error(_log, "Rejecting invalid crop values: left: %d, right: %d, top: %d, bottom: %d, greater than or equal to width/height %d/%d", cropLeft, cropRight, cropTop, cropBottom, _width, _height);
+		return;
 	}
 
 	_cropLeft   = cropLeft;
@@ -112,6 +118,11 @@ void Grabber::setCropping(int cropLeft, int cropRight, int cropTop, int cropBott
 	if (cropLeft > 0 || cropRight > 0 || cropTop > 0 || cropBottom > 0)
 	{
 		Info(_log, "Cropping image: width=%d height=%d; crop: left=%d right=%d top=%d bottom=%d ", _width, _height, cropLeft, cropRight, cropTop, cropBottom);
+		_isCropping = true;
+	}
+	else
+	{
+		_isCropping = false;
 	}
 }
 

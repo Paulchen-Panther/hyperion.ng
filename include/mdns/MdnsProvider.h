@@ -10,12 +10,16 @@
 #include <QObject>
 #include <QByteArray>
 #include <QScopedPointer>
+#include <QLoggingCategory>
 
 // Utility includes
 #include <utils/Logger.h>
 
+Q_DECLARE_LOGGING_CATEGORY(mdns_provider)
+
 class MdnsProvider : public QObject
 {
+	Q_OBJECT
 
 public:
 
@@ -32,16 +36,27 @@ public slots:
 	///
 	void init();
 
+	///
+	/// @brief Stop MdnsProvider to cleanup objects with thread affinity
+	///
+	void stop();
+
 	void publishService (const QString& serviceType, quint16 servicePort, const QByteArray& serviceName = "");
+
+Q_SIGNALS:
+	///
+/// @emits when the mDNS provider has completed its stop/cleanup
+///
+	void isStopped();
 
 private slots:
 
-	void onHostnameChanged(const QByteArray& hostname);
+	void onHostnameChanged(const QByteArray& hostname) const;
 
 private:
 
 	/// The logger instance for mDNS-Service
-	Logger* _log;
+	QSharedPointer<Logger> _log;
 
 	QByteArray _serviceId;
 

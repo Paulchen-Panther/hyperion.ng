@@ -15,32 +15,63 @@ XcbWrapper::XcbWrapper(const QJsonDocument& grabberConfig)
 				 GrabberWrapper::DEFAULT_PIXELDECIMATION,
 				 0,0,0,0)
 {
-	this->handleSettingsUpdate(settings::SYSTEMCAPTURE, grabberConfig);
+	if (_grabber.isAvailable(true))
+	{
+		GrabberWrapper::handleSettingsUpdate(settings::SYSTEMCAPTURE, grabberConfig);
+	}
 }
 
 XcbWrapper::~XcbWrapper()
 {
 	if ( _init )
 	{
-		stop();
+		GrabberWrapper::stop();
 	}
+}
+
+bool XcbWrapper::start()
+{
+	if (_grabber.isAvailable())
+	{
+		qCDebug(grabber_screen_flow) << "Start grabber" << _grabber.getGrabberName() << "currently:" << (_grabber.isEnabled() ? "enabled" : "disabled");
+		return GrabberWrapper::start();
+	}
+
+	return false;
+}
+
+void XcbWrapper::stop()
+{
+	qCDebug(grabber_screen_flow) << "Stop grabber" << _grabber.getGrabberName() << "currently:" << (_grabber.isEnabled() ? "enabled" : "disabled");
+	if (_grabber.isAvailable())
+	{
+		GrabberWrapper::stop();
+	}
+}
+
+bool XcbWrapper::open()
+{
+	return _grabber.setupDisplay();
+}
+
+bool XcbWrapper::close()
+{
+	return _grabber.close();
 }
 
 void XcbWrapper::action()
 {
+	if (!_grabber.isAvailable())
+	{
+		return;
+	}
+
 	if (! _init )
 	{
 		_init = true;
-		if ( ! _grabber.setupDisplay() )
+		if ( ! open() )
 		{
 			stop();
-		}
-		else
-		{
-			if (_grabber.updateScreenDimensions() < 0 )
-			{
-				stop();
-			}
 		}
 	}
 

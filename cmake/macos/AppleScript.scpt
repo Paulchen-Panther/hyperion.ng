@@ -48,6 +48,7 @@ on run argv
                 end tell
                 delay 1
             close
+
         end tell
 
         delay 1

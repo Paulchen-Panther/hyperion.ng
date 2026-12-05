@@ -7,74 +7,94 @@
 #include <QObject>
 #include <QJsonObject>
 #include <QScopedPointer>
+#include <QWeakPointer>
 
 #include <hyperion/HyperionIManager.h>
 
-#ifdef ENABLE_DISPMANX
-	#include <grabber/dispmanx/DispmanxWrapper.h>
-#else
-	typedef QObject DispmanxWrapper;
-#endif
-
-#if defined(ENABLE_V4L2) || defined(ENABLE_MF)
-	#include <grabber/video/VideoWrapper.h>
-#else
-	typedef QObject VideoWrapper;
-#endif
-
-#ifdef ENABLE_FB
-	#include <grabber/framebuffer/FramebufferWrapper.h>
-#else
-	typedef QObject FramebufferWrapper;
-#endif
 
 #ifdef ENABLE_AMLOGIC
 	#include <grabber/amlogic/AmlogicWrapper.h>
 #else
-	typedef QObject AmlogicWrapper;
+	using AmlogicWrapper = QObject;
 #endif
 
-#ifdef ENABLE_OSX
-	#include <grabber/osx/OsxWrapper.h>
+#ifdef ENABLE_DISPMANX
+	#include <grabber/dispmanx/DispmanxWrapper.h>
 #else
-	typedef QObject OsxWrapper;
-#endif
-
-#ifdef ENABLE_X11
-	#include <grabber/x11/X11Wrapper.h>
-#else
-	typedef QObject X11Wrapper;
-#endif
-
-#ifdef ENABLE_XCB
-	#include <grabber/xcb/XcbWrapper.h>
-#else
-	typedef QObject XcbWrapper;
-#endif
-
-#ifdef ENABLE_QT
-	#include <grabber/qt/QtWrapper.h>
-#else
-	typedef QObject QtWrapper;
-#endif
-
-#ifdef ENABLE_DX
-	#include <grabber/directx/DirectXWrapper.h>
-#else
-	typedef QObject DirectXWrapper;
+	using DispmanxWrapper = QObject;
 #endif
 
 #ifdef ENABLE_DDA
 	#include <grabber/dda/DDAWrapper.h>
 #else
-	typedef QObject DDAWrapper;
+	using DDAWrapper = QObject;
+#endif
+
+#ifdef ENABLE_DRM
+	#include <grabber/drm/DRMWrapper.h>
+#else
+	using FramebufferWrapper = QObject;
+#endif
+
+#ifdef ENABLE_DX
+	#include <grabber/directx/DirectXWrapper.h>
+#else
+	using DirectXWrapper = QObject;
+#endif
+
+#ifdef ENABLE_FB
+	#include <grabber/framebuffer/FramebufferWrapper.h>
+#else
+	using FramebufferWrapper = QObject;
+#endif
+
+#ifdef ENABLE_OSX
+	#include <grabber/osx/OsxWrapper.h>
+#else
+	using OsxWrapper = QObject;
+#endif
+
+#ifdef ENABLE_QT
+	#include <grabber/qt/QtWrapper.h>
+#else
+	using OsxWrapper = QObject;
+#endif
+
+#ifdef ENABLE_X11
+	#include <grabber/x11/X11Wrapper.h>
+#else
+	using X11Wrapper = QObject;
+#endif
+
+#ifdef ENABLE_XCB
+	#include <grabber/xcb/XcbWrapper.h>
+#else
+	using XcbWrapper = QObject;
+#endif
+
+#ifdef ENABLE_WAYLAND
+	#include <grabber/pipewire/WaylandWrapper.h>
+#else
+	using WaylandWrapper = QObject;
+#endif
+
+#ifdef ENABLE_GAMESCOPE
+	#include <grabber/pipewire/GamescopeWrapper.h>
+#else
+	using GamescopeWrapper = QObject;
+#endif
+
+#if defined(ENABLE_V4L2) || defined(ENABLE_MF)
+	#include <grabber/video/VideoWrapper.h>
+#else
+	using VideoWrapper = QObject;
 #endif
 
 #include <hyperion/GrabberWrapper.h>
 #ifdef ENABLE_AUDIO
 	#include <grabber/audio/AudioWrapper.h>
 #else
-	typedef QObject AudioWrapper;
+	using AudioWrapper = QObject;
 #endif
 
 
@@ -88,6 +108,10 @@
 #include <events/EventHandler.h>
 #include <events/OsEventHandler.h>
 #include <events/EventScheduler.h>
+
+#if defined(ENABLE_EFFECTENGINE)
+#include <effectengine/EffectFileHandler.h>
+#endif
 
 class HyperionIManager;
 class SysTray;
@@ -103,8 +127,10 @@ class PythonInit;
 class SSDPHandler;
 class FlatBufferServer;
 class ProtoServer;
+#if defined(ENABLE_FORWARDER)
+class MessageForwarder;
+#endif
 class AuthManager;
-class NetOrigin;
 class CECHandler;
 
 class HyperionDaemon : public QObject
@@ -114,13 +140,13 @@ class HyperionDaemon : public QObject
 	friend SysTray;
 
 public:
-	HyperionDaemon(const QString& rootPath, QObject *parent, bool logLvlOverwrite, bool readonlyMode = false);
+	HyperionDaemon(const QString& rootPath, QObject *parent, bool logLvlOverwrite);
 	~HyperionDaemon() override;
 
 	///
 	/// @brief Get webserver pointer (systray)
 	///
-	WebServer *getWebServerInstance() { return _webserver.data(); }
+	WebServer *getWebServerInstance() { return _webServer.data(); }
 
 	///
 	/// @brief Get the current videoMode
@@ -136,7 +162,7 @@ public:
 	static HyperionDaemon* daemon;
 
 public slots:
-	void stoppServices();
+	void stopServices();
 
 signals:
 	///////////////////////////////////////
@@ -184,14 +210,30 @@ private slots:
 
 private:
 
+	void startEventServices();
+	void stopEventServices();
+
 	void createNetworkServices();
 	void startNetworkServices();
 	void stopNetworkServices();
 
-	void startEventServices();
-	void stopEventServices();
+	void createNetworkWebServices();
+	void startNetworkWebServices();
+	void stopNetworkWebServices();
+
+	void createNetworkInputCaptureServices();
+	void startNetworkInputCaptureServices();
+	void stopNetworkInputCaptureServices() const;
+	void openCurrentNetworkInputCaptureServices() const;
+	void closeCurrentNetworkInputCaptureServices() const;
+	void registerCurrentNetworkInputCaptureServices() const;
+
+	void createNetworkOutputServices();
+	void startNetworkOutputServices();
+	void stopNetworkOutputServices() const;
 
 	void startGrabberServices();
+	void restartGrabberServices();
 	void stopGrabberServices();
 
 	void updateScreenGrabbers(const QJsonDocument& grabberConfig);
@@ -219,7 +261,7 @@ private:
 		}
 		else
 		{
-			if (!grabber->isAvailable())
+			if (!grabber->getGrabber()->isAvailable())
 			{
 				Debug(_log, "The %s grabber is not available on this platform", QSTRING_CSTR(typeName));
 				return;
@@ -235,48 +277,58 @@ private:
 		}
 	}
 
-	Logger* _log;
+	QSharedPointer<Logger> _log;
 
 	/// Core services
-	QScopedPointer<HyperionIManager> _instanceManager;
 	QScopedPointer<SettingsManager> _settingsManager;
 
 #if defined(ENABLE_EFFECTENGINE)
-	PythonInit*                _pyInit;
+	PythonInit* _pyInit;
 #endif
 
 	/// Network services
-	QScopedPointer<AuthManager> _authManager;
-	QScopedPointer<NetOrigin> _netOrigin;
-	QScopedPointer<JsonServer, QScopedPointerDeleteLater> _jsonServer;
-	QScopedPointer<WebServer, QScopedPointerDeleteLater> _webserver;
-	QScopedPointer<WebServer, QScopedPointerDeleteLater> _sslWebserver;
-	QScopedPointer<SSDPHandler, QScopedPointerDeleteLater> _ssdp;
+	QScopedPointer<JsonServer> _jsonServer;
+	QScopedPointer<QThread> _jsonServerThread;
+	QScopedPointer<WebServer> _webServer;
+	QScopedPointer<QThread> _webServerThread;
+	QScopedPointer<WebServer> _sslWebServer;
+	QScopedPointer<QThread> _sslWebServerThread;
+	QScopedPointer<SSDPHandler> _ssdpHandler;
+	QScopedPointer<QThread> _ssdpHandlerThread;
+	
 #ifdef ENABLE_MDNS
-	QScopedPointer<MdnsProvider, QScopedPointerDeleteLater> _mDNSProvider;
+	QScopedPointer<MdnsProvider> _mDNSProvider;
+	QScopedPointer<QThread> _mDnsThread;
 #endif
 #if defined(ENABLE_FLATBUF_SERVER)
-	QScopedPointer<FlatBufferServer, QScopedPointerDeleteLater> _flatBufferServer;
+	QScopedPointer<FlatBufferServer> _flatBufferServer;
+	QScopedPointer<QThread> _flatBufferServerThread;
 #endif
 #if defined(ENABLE_PROTOBUF_SERVER)
-	QScopedPointer<ProtoServer, QScopedPointerDeleteLater> _protoServer;
+	QScopedPointer<ProtoServer> _protoServer;
+	QScopedPointer<QThread> _protoServerThread;
+#endif
+#if defined(ENABLE_FORWARDER)
+	QScopedPointer<MessageForwarder> _messageForwarder;
+	QScopedPointer<QThread> _messageForwarderThread;
 #endif
 
 	/// Event services
-	QScopedPointer<EventHandler> _eventHandler;
 	QScopedPointer<OsEventHandler> _osEventHandler;
 	QScopedPointer<EventScheduler> _eventScheduler;
 #ifdef ENABLE_CEC
 	QScopedPointer<CECHandler> _cecHandler;
+	QScopedPointer<QThread> _cecHandlerThread;
 #endif
 
 	/// Grabber services
 	QScopedPointer<GrabberWrapper> _screenGrabber;
-	QScopedPointer<VideoWrapper> _videoGrabber;
-	QScopedPointer<AudioWrapper> _audioGrabber;
+	QScopedPointer<GrabberWrapper> _videoGrabber;
+	QScopedPointer<GrabberWrapper> _audioGrabber;
 
 	QString                    _prevType;
 	VideoMode                  _currVideoMode;
+	QWeakPointer<HyperionIManager> _instanceManagerWeak;
 };
 
 #endif // HYPERIOND_H
