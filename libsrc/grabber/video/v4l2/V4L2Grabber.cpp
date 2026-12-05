@@ -17,7 +17,6 @@
 #include <linux/videodev2.h>
 
 #include <hyperion/Hyperion.h>
-#include <hyperion/HyperionIManager.h>
 
 #include <QDirIterator>
 #include <QFileInfo>
@@ -144,7 +143,7 @@ bool V4L2Grabber::init()
 		}
 		else
 		{
-			if (HyperionIManager::getInstance())
+			if (_strictDeviceNameMatching)
 				if (_currentDeviceName.compare("none", Qt::CaseInsensitive) == 0 || _currentDeviceName != _deviceProperties.value(_currentDevicePath).name)
 					return false;
 

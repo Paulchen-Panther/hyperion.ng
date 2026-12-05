@@ -19,7 +19,8 @@ class MdnsProvider : public QObject
 
 public:
 
-	MdnsProvider(QObject* parent = nullptr);
+	/// @param serviceId Unique id of this Hyperion installation, published as "id" attribute
+	explicit MdnsProvider(const QString& serviceId, QObject* parent = nullptr);
 	~MdnsProvider() override;
 
 	QList<QByteArray> getServiceTypesProvided() const { return _providedServiceTypes.keys(); }
@@ -41,6 +42,8 @@ private:
 
 	/// The logger instance for mDNS-Service
 	Logger* _log;
+
+	QByteArray _serviceId;
 
 	QScopedPointer<QMdnsEngine::Server> _server;
 	QScopedPointer<QMdnsEngine::Hostname> _hostname;

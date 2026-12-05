@@ -13,8 +13,7 @@
 /// Whether to parse floats with an eye on performance
 #define FAST_FLOAT_PARSE
 
-class ImageProcessor;
-class Hyperion;
+class IHyperion;
 
 ///
 /// The Connection object created by \a BoblightServer when a new connection is established
@@ -29,7 +28,7 @@ public:
 	/// @param socket The Socket object for this connection
 	/// @param hyperion The Hyperion server
 	///
-	BoblightClientConnection(Hyperion* hyperion, QTcpSocket * socket, int priority);
+	BoblightClientConnection(IHyperion* hyperion, QTcpSocket * socket, int priority);
 
 	///
 	/// Destructor
@@ -125,10 +124,9 @@ private:
 	QTcpSocket * _socket;
 
 	/// The processor for translating images to led-values
-	ImageProcessor * _imageProcessor;
 
 	/// Link to Hyperion for writing led-values to a priority channel
-	Hyperion * _hyperion;
+	IHyperion* _hyperion;
 
 	/// The buffer used for reading data from the socket
 	QByteArray _receiveBuffer;

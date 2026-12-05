@@ -17,7 +17,7 @@
 #include <effectengine/EffectFileHandler.h>
 #include "HyperionConfig.h"
 
-EffectEngine::EffectEngine(Hyperion * hyperion)
+EffectEngine::EffectEngine(IHyperion* hyperion)
 	: _hyperion(hyperion)
 	, _log(nullptr)
 	, _effectFileHandler(EffectFileHandler::getInstance())
@@ -29,8 +29,8 @@ EffectEngine::EffectEngine(Hyperion * hyperion)
 	qRegisterMetaType<hyperion::Components>("hyperion::Components");
 
 	// connect the Hyperion channel clear feedback
-	connect(_hyperion, &Hyperion::channelCleared, this, &EffectEngine::channelCleared);
-	connect(_hyperion, &Hyperion::allChannelsCleared, this, &EffectEngine::allChannelsCleared);
+	connect(_hyperion, &IHyperion::channelCleared, this, &EffectEngine::channelCleared);
+	connect(_hyperion, &IHyperion::allChannelsCleared, this, &EffectEngine::allChannelsCleared);
 
 	// get notifications about refreshed effect list
 	connect(_effectFileHandler, &EffectFileHandler::effectListChanged, this, &EffectEngine::handleUpdatedEffectList);
@@ -207,10 +207,10 @@ int EffectEngine::runEffectScript(const QString &script, const QString &name, co
 
 	// create the effect
 	Effect *effect = new Effect(_hyperion, priority, timeout, script, name, args, imageData);
-	connect(effect, &Effect::setInput, _hyperion, &Hyperion::setInput, Qt::QueuedConnection);
-	connect(effect, &Effect::setInputImage, _hyperion, &Hyperion::setInputImage, Qt::QueuedConnection);
+	connect(effect, &Effect::setInput, _hyperion, &IHyperion::setInput, Qt::QueuedConnection);
+	connect(effect, &Effect::setInputImage, _hyperion, &IHyperion::setInputImage, Qt::QueuedConnection);
 	connect(effect, &QThread::finished, this, &EffectEngine::effectFinished);
-	connect(_hyperion, &Hyperion::finished, effect, &Effect::requestInterruption, Qt::DirectConnection);
+	connect(_hyperion, &IHyperion::finished, effect, &Effect::requestInterruption, Qt::DirectConnection);
 	_activeEffects.push_back(effect);
 
 	// start the effect

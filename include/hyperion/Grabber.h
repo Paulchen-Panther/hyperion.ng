@@ -21,6 +21,10 @@ class Grabber : public QObject
 	Q_OBJECT
 
 public:
+	///
+	/// @brief Require the configured device name to match the detected device (used when embedded in the Hyperion daemon)
+	///
+	void setStrictDeviceNameMatching(bool strict) { _strictDeviceNameMatching = strict; }
 
 	Grabber(const QString& grabberName = "", int cropLeft=0, int cropRight=0, int cropTop=0, int cropBottom=0);
 
@@ -135,6 +139,8 @@ protected slots:
 protected:
 
 	QString _grabberName;
+
+	bool _strictDeviceNameMatching{false};
 
 	/// logger instance
 	Logger * _log;

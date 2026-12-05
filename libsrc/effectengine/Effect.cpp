@@ -7,13 +7,13 @@
 #include <effectengine/Effect.h>
 #include <effectengine/EffectModule.h>
 #include <utils/Logger.h>
-#include <hyperion/Hyperion.h>
+#include <hyperion/IHyperion.h>
 #include <hyperion/PriorityMuxer.h>
 
 // python utils
 #include <python/PythonProgram.h>
 
-Effect::Effect(Hyperion *hyperion, int priority, int timeout, const QString &script, const QString &name, const QJsonObject &args, const QString &imageData)
+Effect::Effect(IHyperion* hyperion, int priority, int timeout, const QString &script, const QString &name, const QJsonObject &args, const QString &imageData)
 	: QThread()
 	, _hyperion(hyperion)
 	, _priority(priority)

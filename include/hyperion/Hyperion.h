@@ -83,6 +83,8 @@ public:
 
 	ImageProcessor* getImageProcessor() const { return _imageProcessor; }
 
+	bool getScanParameters(size_t led, double& hscanBegin, double& hscanEnd, double& vscanBegin, double& vscanEnd) const override;
+
 	///
 	/// @brief Get instance index of this instance
 	/// @return The index of this instance
@@ -92,14 +94,14 @@ public:
 	///
 	/// @brief Return the size of led grid
 	///
-	QSize getLedGridSize() const { return _ledGridSize; }
+	QSize getLedGridSize() const override { return _ledGridSize; }
 
 	/// gets the methode how image is maped to leds
 	int getLedMappingType() const;
 
 	/// forward smoothing config
 	unsigned addSmoothingConfig(int settlingTime_ms, double ledUpdateFrequency_hz=25.0, unsigned updateDelay=0);
-	unsigned updateSmoothingConfig(unsigned id, int settlingTime_ms=200, double ledUpdateFrequency_hz=25.0, unsigned updateDelay=0);
+	unsigned updateSmoothingConfig(unsigned id, int settlingTime_ms=200, double ledUpdateFrequency_hz=25.0, unsigned updateDelay=0) override;
 
 	VideoMode getCurrentVideoMode() const;
 
@@ -122,7 +124,7 @@ public slots:
 	///
 	/// Returns the number of attached leds
 	///
-	int getLedCount() const;
+	int getLedCount() const override;
 
 	///
 	/// @brief  Register a new input by priority, the priority is not active (timeout -100 isn't muxer recognized) until you start to update the data with setInput()
@@ -133,7 +135,7 @@ public slots:
 	/// @param[in] owner       Specific owner string, might be empty
 	/// @param[in] smooth_cfg  The smooth id to use
 	///
-	void registerInput(int priority, hyperion::Components component, const QString& origin = "System", const QString& owner = "", unsigned smooth_cfg = 0);
+	void registerInput(int priority, hyperion::Components component, const QString& origin = "System", const QString& owner = "", unsigned smooth_cfg = 0) override;
 
 	///
 	/// @brief   Update the current color of a priority (prev registered with registerInput())
@@ -144,7 +146,7 @@ public slots:
 	/// @param  clearEffect  Should be true when NOT called from an effect
 	/// @return              True on success, false when priority is not found
 	///
-	bool setInput(int priority, const std::vector<ColorRgb>& ledColors, int timeout_ms = PriorityMuxer::ENDLESS, bool clearEffect = true);
+	bool setInput(int priority, const std::vector<ColorRgb>& ledColors, int timeout_ms = PriorityMuxer::ENDLESS, bool clearEffect = true) override;
 
 	///
 	/// @brief   Update the current image of a priority (prev registered with registerInput())
@@ -155,7 +157,7 @@ public slots:
 	/// @param  clearEffect  Should be true when NOT called from an effect
 	/// @return              True on success, false when priority is not found
 	///
-	bool setInputImage(int priority, const Image<ColorRgb>& image, int64_t timeout_ms = PriorityMuxer::ENDLESS, bool clearEffect = true);
+	bool setInputImage(int priority, const Image<ColorRgb>& image, int64_t timeout_ms = PriorityMuxer::ENDLESS, bool clearEffect = true) override;
 
 	///
 	/// Writes a single color to all the leds for the given time and priority
@@ -200,7 +202,7 @@ public slots:
 	/// @param[in] forceClearAll Force the clear
 	/// @return              True on success else false (not found)
 	///
-	bool clear(int priority, bool forceClearAll=false);
+	bool clear(int priority, bool forceClearAll=false) override;
 
 #if defined(ENABLE_EFFECTENGINE)
 	/// #############
@@ -302,7 +304,7 @@ public slots:
 	///
 	/// @return The list with priorities
 	///
-	QList<int> getActivePriorities() const;
+	QList<int> getActivePriorities() const override;
 
 	///
 	/// Returns the information of all priority channels.
@@ -413,14 +415,6 @@ public slots:
 	void setIdle(bool isIdle);
 
 signals:
-	/// Signal which is emitted when a priority channel is actively cleared
-	/// This signal will not be emitted when a priority channel time out
-	void channelCleared(int priority);
-
-	/// Signal which is emitted when all priority channels are actively cleared
-	/// This signal will not be emitted when a priority channel time out
-	void allChannelsCleared();
-
 	///
 	/// @brief Emits when all (besides excluded) components are subject to state changes
 	///	@param isActive The new state for all components
@@ -477,11 +471,6 @@ signals:
 	/// @brief Emits whenever new untransformed ledColos data is available, reflects the current visible device
 	///
 	void rawLedColors(const std::vector<ColorRgb>& ledValues);
-
-	///
-	/// @brief Emits before thread quit is requested
-	///
-	void finished();
 
 	///
 	/// @brief Emits after thread has been started

@@ -9,7 +9,7 @@
 #include <QJsonArray>
 
 // Hyperion includes
-#include <hyperion/Hyperion.h>
+#include <hyperion/IHyperion.h>
 
 // Effect engine includes
 #include <effectengine/EffectDefinition.h>
@@ -29,7 +29,7 @@ class EffectEngine : public QObject
 	Q_OBJECT
 
 public:
-	EffectEngine(Hyperion * hyperion);
+	EffectEngine(IHyperion* hyperion);
 	~EffectEngine() override;
 
 	std::list<EffectDefinition> getEffects() const { return _availableEffects; }
@@ -112,7 +112,7 @@ private:
 	);
 
 private:
-	Hyperion * _hyperion;
+	IHyperion* _hyperion;
 
 	std::list<EffectDefinition> _availableEffects;
 

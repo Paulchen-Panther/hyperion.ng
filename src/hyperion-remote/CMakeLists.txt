@@ -24,11 +24,7 @@ target_link_libraries(${PROJECT_NAME}
 if(ENABLE_MDNS)
 	target_link_libraries(${PROJECT_NAME} mdns)
 else()
-	target_link_libraries(${PROJECT_NAME} ssdp)
-endif()
-
-if(ENABLE_EFFECTENGINE)
-	target_link_libraries(${PROJECT_NAME} effectengine)
+	target_link_libraries(${PROJECT_NAME} ssdp-discover)
 endif()
 
 if(APPLE)

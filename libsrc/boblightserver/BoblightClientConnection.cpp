@@ -17,9 +17,8 @@
 #include <QHostInfo>
 
 // hyperion util includes
-#include <hyperion/ImageProcessor.h>
 #include "HyperionConfig.h"
-#include <hyperion/Hyperion.h>
+#include <hyperion/IHyperion.h>
 #include <utils/QStringUtils.h>
 #include <hyperion/PriorityMuxer.h>
 
@@ -33,11 +32,10 @@ namespace {
 	const int BOBLIGHT_MAX_PRIORITY = PriorityMuxer::BG_PRIORITY-1;
 } //End of constants
 
-BoblightClientConnection::BoblightClientConnection(Hyperion* hyperion, QTcpSocket* socket, int priority)
+BoblightClientConnection::BoblightClientConnection(IHyperion* hyperion, QTcpSocket* socket, int priority)
 	: QObject()
 	, _locale(QLocale::C)
 	, _socket(socket)
-	, _imageProcessor(hyperion->getImageProcessor())
 	, _hyperion(hyperion)
 	, _receiveBuffer()
 	, _priority(priority)
@@ -415,7 +413,7 @@ void BoblightClientConnection::sendLightMessage()
 	double h0, h1, v0, v1;
 	for (int i = 0; i < _hyperion->getLedCount(); ++i)
 	{
-		_imageProcessor->getScanParameters(i, h0, h1, v0, v1);
+		_hyperion->getScanParameters(i, h0, h1, v0, v1);
 		n = snprintf(buffer, sizeof(buffer), "light %03d scan %f %f %f %f\n", i, 100 * v0, 100 * v1, 100 * h0, 100 * h1);
 		sendMessage(QByteArray(buffer, n));
 	}

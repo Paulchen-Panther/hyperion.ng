@@ -8,15 +8,15 @@
 // Utility includes
 #include <utils/Logger.h>
 #include <HyperionConfig.h>
-#include <hyperion/AuthManager.h>
 
 namespace {
 	const bool verboseProvider = false;
 } // End of constants
 
-MdnsProvider::MdnsProvider(QObject* parent)
+MdnsProvider::MdnsProvider(const QString& serviceId, QObject* parent)
 	: QObject(parent)
 	, _log(Logger::getInstance("MDNS"))
+	, _serviceId(serviceId.toUtf8())
 	, _server(nullptr)
 	, _hostname(nullptr)
 {
@@ -66,8 +66,7 @@ void MdnsProvider::publishService(const QString& serviceType, quint16 servicePor
 			}
 			service.setName(name);
 
-			QByteArray uuid = AuthManager::getInstance()->getID().toUtf8();
-			const QMap<QByteArray, QByteArray> attributes = {{"id", uuid}, {"version", HYPERION_VERSION}};
+			const QMap<QByteArray, QByteArray> attributes = {{"id", _serviceId}, {"version", HYPERION_VERSION}};
 			service.setAttributes(attributes);
 
 			DebugIf(verboseProvider, _log, "[%s], Name: [%s], Port: [%u] ", service.type().constData(), service.name().constData(), service.port());

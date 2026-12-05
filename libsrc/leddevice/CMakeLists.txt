@@ -109,7 +109,7 @@ endif()
 if(ENABLE_DEV_NETWORK)
 	target_link_libraries(leddevice
 		Qt${QT_VERSION_MAJOR}::Network
-		ssdp
+		ssdp-discover
 		MbedTLS
 	)
 

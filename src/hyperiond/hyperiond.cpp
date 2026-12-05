@@ -201,7 +201,7 @@ void HyperionDaemon::createNetworkServices()
 
 #ifdef ENABLE_MDNS
 	// Create mDNS-Provider in own thread to allow publishing other services
-	_mDNSProvider.reset(new MdnsProvider());
+	_mDNSProvider.reset(new MdnsProvider(_authManager->getID()));
 	QThread* mDnsThread = new QThread();
 	mDnsThread->setObjectName("mDNSProviderThread");
 	connect(mDnsThread, &QThread::started, _mDNSProvider.get(), &MdnsProvider::init);
@@ -520,6 +520,7 @@ void HyperionDaemon::updateVideoGrabbers(const QJsonObject& /*grabberConfig*/)
 {
 #if defined(ENABLE_V4L2) || defined(ENABLE_MF)
 	_videoGrabber.reset(new VideoWrapper());
+	_videoGrabber->setStrictDeviceNameMatching(true);
 	_videoGrabber->handleSettingsUpdate(settings::V4L2, getSetting(settings::V4L2));
 
 #if defined(ENABLE_MF)

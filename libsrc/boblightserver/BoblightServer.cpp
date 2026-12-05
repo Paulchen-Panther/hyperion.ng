@@ -6,7 +6,7 @@
 #include "BoblightClientConnection.h"
 
 // hyperion includes
-#include <hyperion/Hyperion.h>
+#include <hyperion/IHyperion.h>
 
 // qt incl
 #include <QTcpServer>
@@ -16,7 +16,7 @@
 
 using namespace hyperion;
 
-BoblightServer::BoblightServer(Hyperion* hyperion,const QJsonDocument& config)
+BoblightServer::BoblightServer(IHyperion* hyperion,const QJsonDocument& config)
 	: QObject()
 	, _hyperion(hyperion)
 	, _server(new QTcpServer(this))
@@ -31,7 +31,7 @@ BoblightServer::BoblightServer(Hyperion* hyperion,const QJsonDocument& config)
 	Debug(_log, "Instance created");
 
 	// listen for component change
-	connect(_hyperion, &Hyperion::compStateChangeRequest, this, &BoblightServer::compStateChangeRequest);
+	connect(_hyperion, &IHyperion::compStateChangeRequest, this, &BoblightServer::compStateChangeRequest);
 	// listen new connection signal from server
 	connect(_server, &QTcpServer::newConnection, this, &BoblightServer::newConnection);
 

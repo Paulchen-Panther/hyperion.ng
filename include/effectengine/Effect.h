@@ -13,7 +13,7 @@
 
 #include <atomic>
 
-class Hyperion;
+class IHyperion;
 class Logger;
 
 class Effect : public QThread
@@ -24,7 +24,7 @@ public:
 
 	friend class EffectModule;
 
-	Effect(Hyperion *hyperion
+	Effect(IHyperion* hyperion
 				, int priority
 				, int timeout
 				, const QString &script
@@ -77,7 +77,7 @@ private:
 	void setModuleParameters();
 	void addImage();
 
-	Hyperion *_hyperion;
+	IHyperion* _hyperion;
 
 	const int _priority;
 
