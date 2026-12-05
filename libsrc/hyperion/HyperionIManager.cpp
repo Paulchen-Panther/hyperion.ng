@@ -3,6 +3,7 @@
 // hyperion
 #include <hyperion/Hyperion.h>
 #include <db/InstanceTable.h>
+#include <events/EventHandler.h>
 
 // qt
 #include <QThread>
@@ -18,6 +19,7 @@ HyperionIManager::HyperionIManager(const QString& rootPath, QObject* parent, boo
 {
 	HIMinstance = this;
 	qRegisterMetaType<InstanceState>("InstanceState");
+	connect(EventHandler::getInstance().get(), &EventHandler::signalEvent, this, &HyperionIManager::handleEvent);
 }
 
 Hyperion* HyperionIManager::getHyperionInstance(quint8 instance)

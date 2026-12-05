@@ -1,3 +1,5 @@
+add_subdirectory(base)
+
 if(ENABLE_AMLOGIC)
 	add_subdirectory(amlogic)
 endif (ENABLE_AMLOGIC)

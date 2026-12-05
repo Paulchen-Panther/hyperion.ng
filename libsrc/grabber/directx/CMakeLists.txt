@@ -8,7 +8,7 @@ add_library(directx-grabber
 )
 
 target_link_libraries(directx-grabber
-	hyperion
+	grabber-base
 	${DIRECTX9_LIBRARIES}
 )
 

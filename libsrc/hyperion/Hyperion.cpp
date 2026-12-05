@@ -18,7 +18,7 @@
 #include <hyperion/ColorAdjustment.h>
 
 // utils
-#include <utils/hyperion.h>
+#include <hyperion/HyperionUtils.h>
 #include <utils/GlobalSignals.h>
 #include <utils/Logger.h>
 

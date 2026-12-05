@@ -5,7 +5,6 @@
 
 #include <utils/Logger.h>
 #include <utils/Process.h>
-#include <hyperion/HyperionIManager.h>
 
 QScopedPointer<EventHandler> EventHandler::instance;
 
@@ -16,13 +15,11 @@ EventHandler::EventHandler()
 	qRegisterMetaType<Event>("Event");
 	_log = Logger::getInstance("EVENTS");
 
-	QObject::connect(this, &EventHandler::signalEvent, HyperionIManager::getInstance(), &HyperionIManager::handleEvent);
 	Debug(_log, "Hyperion event handler created");
 }
 
 EventHandler::~EventHandler()
 {
-	QObject::disconnect(this, &EventHandler::signalEvent, HyperionIManager::getInstance(), &HyperionIManager::handleEvent);
 }
 
 QScopedPointer<EventHandler>& EventHandler::getInstance()

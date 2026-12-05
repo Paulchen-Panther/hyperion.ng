@@ -23,7 +23,7 @@ add_library(${PROJECT_NAME}
 )
 
 target_link_libraries(${PROJECT_NAME}
-	hyperion
+	grabber-base
 )
 
 # Add Turbo JPEG library

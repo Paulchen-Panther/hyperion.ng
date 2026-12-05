@@ -76,8 +76,6 @@ add_library(hyperion-utils
 	${CMAKE_SOURCE_DIR}/include/utils/WeakConnect.h
 	# Semver namespace
 	${CMAKE_SOURCE_DIR}/include/utils/version.hpp
-	# Utility methods for Hyperion class
-	${CMAKE_SOURCE_DIR}/include/utils/hyperion.h
 	# Oklab color space
 	${CMAKE_SOURCE_DIR}/dependencies/include/oklab/ok_color.h
 	# Performance tester
@@ -85,7 +83,6 @@ add_library(hyperion-utils
 )
 
 target_link_libraries(hyperion-utils
-	hyperion
 	Qt${QT_VERSION_MAJOR}::Core
 	Qt${QT_VERSION_MAJOR}::Gui
 	Qt${QT_VERSION_MAJOR}::Network
@@ -96,7 +93,9 @@ target_include_directories(hyperion-utils PRIVATE
 )
 
 if(ENABLE_EFFECTENGINE)
-	target_link_libraries(hyperion-utils python)
+	# SysInfo only needs the Python version string, so no link dependency on the python target
+	find_package(Python3 COMPONENTS Interpreter QUIET REQUIRED)
+	target_compile_definitions(hyperion-utils PRIVATE HYPERION_PY_VERSION="${Python3_VERSION}")
 endif()
 
 # =============================================================================

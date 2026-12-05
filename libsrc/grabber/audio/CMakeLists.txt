@@ -29,7 +29,7 @@ elseif(CMAKE_HOST_UNIX AND NOT APPLE)
 endif()
 
 target_link_libraries(audio-grabber
-	hyperion
+	grabber-base
 	${AUDIO_LIBS}
 )
 
