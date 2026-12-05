@@ -20,6 +20,7 @@
 
 // Hyperion includes
 #include <hyperion/LedString.h>
+#include <hyperion/IHyperion.h>
 #include <hyperion/PriorityMuxer.h>
 #include <hyperion/ColorAdjustment.h>
 #include <hyperion/ComponentRegister.h>
@@ -62,7 +63,7 @@ class Logger;
 /// The main class of Hyperion. This gives other 'users' access to the attached LedDevice through
 /// the priority muxer.
 ///
-class Hyperion : public QObject
+class Hyperion : public IHyperion
 {
 	Q_OBJECT
 public:
@@ -86,7 +87,7 @@ public:
 	/// @brief Get instance index of this instance
 	/// @return The index of this instance
 	///
-	quint8 getInstanceIndex() const { return _instIndex; }
+	quint8 getInstanceIndex() const override { return _instIndex; }
 
 	///
 	/// @brief Return the size of led grid
@@ -263,7 +264,7 @@ public slots:
 	/// @brief Get a pointer to the priorityMuxer instance
 	/// @return      PriorityMuxer instance pointer
 	///
-	PriorityMuxer* getMuxerInstance() { return _muxer; }
+	PriorityMuxer* getMuxerInstance() override { return _muxer; }
 
 	///
 	/// @brief enable/disable automatic/priorized source selection
@@ -287,7 +288,7 @@ public slots:
 	///
 	/// @return The current priority
 	///
-	int getCurrentPriority() const;
+	int getCurrentPriority() const override;
 
 	///
 	/// Returns true if current priority is given priority
@@ -317,7 +318,7 @@ public slots:
 	///
 	/// @return The information of the given, a not found priority will return lowest priority as fallback
 	///
-	PriorityMuxer::InputInfo getPriorityInfo(int priority) const;
+	PriorityMuxer::InputInfo getPriorityInfo(int priority) const override;
 
 	/// #############
 	/// SETTINGSMANAGER
@@ -326,7 +327,7 @@ public slots:
 	/// @param type  The settingsType from enum
 	/// @return      Data Document
 	///
-	QJsonDocument getSetting(settings::type type) const;
+	QJsonDocument getSetting(settings::type type) const override;
 
 	/// gets the current json config object from SettingsManager
 	/// @return json config
@@ -361,7 +362,7 @@ public slots:
 	/// @param[in] component The component from enum
 	/// @param[in] state The state of the component [true | false]
 	///
-	void setNewComponentState(hyperion::Components component, bool state);
+	void setNewComponentState(hyperion::Components component, bool state) override;
 
 	///
 	/// @brief Get a list of all contrable components and their current state
@@ -421,14 +422,6 @@ signals:
 	void allChannelsCleared();
 
 	///
-	/// @brief Emits whenever a user request a component state change, it's up the component to listen
-	/// 	   and update the component state at the componentRegister
-	/// @param component  The component from enum
-	/// @param enabled    The new state of the component
-	///
-	void compStateChangeRequest(hyperion::Components component, bool enabled);
-
-	///
 	/// @brief Emits when all (besides excluded) components are subject to state changes
 	///	@param isActive The new state for all components
 	/// @param execlude List of excluded components
@@ -453,23 +446,6 @@ signals:
 	///
 	void currentImage(const Image<ColorRgb> & image);
 
-	/// Signal which is emitted, when a new json message should be forwarded
-	void forwardJsonMessage(QJsonObject);
-
-	/// Signal which is emitted, when a new system proto image should be forwarded
-	void forwardSystemProtoMessage(const QString&, const Image<ColorRgb>&);
-
-	/// Signal which is emitted, when a new V4l proto image should be forwarded
-	void forwardV4lProtoMessage(const QString&, const Image<ColorRgb>&);
-
-	/// Signal which is emitted, when a new Audio proto image should be forwarded
-	void forwardAudioProtoMessage(const QString&, const Image<ColorRgb>&);
-
-#if defined(ENABLE_FLATBUF_SERVER) || defined(ENABLE_PROTOBUF_SERVER)
-	/// Signal which is emitted, when a new Flat-/Proto- Buffer image should be forwarded
-	void forwardBufferMessage(const QString&, const Image<ColorRgb>&);
-#endif
-
 	///
 	/// @brief Is emitted from clients who request a videoMode change
 	///
@@ -479,13 +455,6 @@ signals:
 	/// @brief A new videoMode was requested (called from Daemon!)
 	///
 	void newVideoMode(VideoMode mode);
-
-	///
-	/// @brief Emits whenever a config part changed. SIGNAL PIPE helper for SettingsManager -> HyperionDaemon
-	/// @param type   The settings type from enum
-	/// @param data   The data as QJsonDocument
-	///
-	void settingsChanged(settings::type type, const QJsonDocument& data);
 
 	///
 	/// @brief Emits whenever the adjustments have been updated

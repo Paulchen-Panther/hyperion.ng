@@ -25,7 +25,7 @@
 #include <hyperion/PriorityMuxer.h>
 
 // Forward declaration
-class Hyperion;
+class IHyperion;
 class QTcpSocket;
 class FlatBufferConnection;
 class MessageForwarderFlatbufferClientsHelper;
@@ -44,7 +44,7 @@ class MessageForwarder : public QObject
 {
 	Q_OBJECT
 public:
-	MessageForwarder(Hyperion* hyperion);
+	MessageForwarder(IHyperion* hyperion);
 	~MessageForwarder() override;
 
 	void addJsonTarget(const QJsonObject& targetConfig);
@@ -105,7 +105,7 @@ private:
 	void stopFlatbufferTargets();
 
 	/// Hyperion instance
-	Hyperion *_hyperion;
+	IHyperion *_hyperion;
 
 	/// Logger instance
 	Logger   *_log;

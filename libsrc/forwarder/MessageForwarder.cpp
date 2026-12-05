@@ -5,7 +5,7 @@
 #include <forwarder/MessageForwarder.h>
 
 // hyperion includes
-#include <hyperion/Hyperion.h>
+#include <hyperion/IHyperion.h>
 
 // utils includes
 #include <utils/Logger.h>
@@ -34,7 +34,7 @@ constexpr std::chrono::milliseconds CONNECT_TIMEOUT{500};		 // JSON-socket conne
 
 } //End of constants
 
-MessageForwarder::MessageForwarder(Hyperion* hyperion)
+MessageForwarder::MessageForwarder(IHyperion* hyperion)
 	: _hyperion(hyperion)
 	  , _log(nullptr)
 	  , _muxer(_hyperion->getMuxerInstance())
@@ -53,10 +53,10 @@ MessageForwarder::MessageForwarder(Hyperion* hyperion)
 #endif
 
 	// get settings updates
-	connect(_hyperion, &Hyperion::settingsChanged, this, &MessageForwarder::handleSettingsUpdate);
+	connect(_hyperion, &IHyperion::settingsChanged, this, &MessageForwarder::handleSettingsUpdate);
 
 	// component changes
-	connect(_hyperion, &Hyperion::compStateChangeRequest, this, &MessageForwarder::handleCompStateChangeRequest);
+	connect(_hyperion, &IHyperion::compStateChangeRequest, this, &MessageForwarder::handleCompStateChangeRequest);
 
 	// connect with Muxer visible priority changes
 	connect(_muxer, &PriorityMuxer::visiblePriorityChanged, this, &MessageForwarder::handlePriorityChanges);
@@ -110,13 +110,13 @@ void MessageForwarder::enableTargets(bool enable, const QJsonObject& config)
 
 			switch (activeCompId) {
 			case hyperion::COMP_GRABBER:
-				connect(_hyperion, &Hyperion::forwardSystemProtoMessage, this, &MessageForwarder::forwardFlatbufferMessage, Qt::UniqueConnection);
+				connect(_hyperion, &IHyperion::forwardSystemProtoMessage, this, &MessageForwarder::forwardFlatbufferMessage, Qt::UniqueConnection);
 				break;
 			case hyperion::COMP_V4L:
-				connect(_hyperion, &Hyperion::forwardV4lProtoMessage, this, &MessageForwarder::forwardFlatbufferMessage, Qt::UniqueConnection);
+				connect(_hyperion, &IHyperion::forwardV4lProtoMessage, this, &MessageForwarder::forwardFlatbufferMessage, Qt::UniqueConnection);
 				break;
 			case hyperion::COMP_AUDIO:
-				connect(_hyperion, &Hyperion::forwardAudioProtoMessage, this, &MessageForwarder::forwardFlatbufferMessage, Qt::UniqueConnection);
+				connect(_hyperion, &IHyperion::forwardAudioProtoMessage, this, &MessageForwarder::forwardFlatbufferMessage, Qt::UniqueConnection);
 				break;
 #if defined(ENABLE_FLATBUF_SERVER)
 			case hyperion::COMP_FLATBUFSERVER:
@@ -126,7 +126,7 @@ void MessageForwarder::enableTargets(bool enable, const QJsonObject& config)
 #endif
 #if defined(ENABLE_FLATBUF_SERVER) || defined(ENABLE_PROTOBUF_SERVER)
 
-				connect(_hyperion, &Hyperion::forwardBufferMessage, this, &MessageForwarder::forwardFlatbufferMessage, Qt::UniqueConnection);
+				connect(_hyperion, &IHyperion::forwardBufferMessage, this, &MessageForwarder::forwardFlatbufferMessage, Qt::UniqueConnection);
 				break;
 #endif
 			default:
@@ -155,28 +155,28 @@ void MessageForwarder::handlePriorityChanges(int priority)
 
 		switch (activeCompId) {
 		case hyperion::COMP_GRABBER:
-			disconnect(_hyperion, &Hyperion::forwardV4lProtoMessage, nullptr, nullptr);
-			disconnect(_hyperion, &Hyperion::forwardAudioProtoMessage, nullptr, nullptr);
+			disconnect(_hyperion, &IHyperion::forwardV4lProtoMessage, nullptr, nullptr);
+			disconnect(_hyperion, &IHyperion::forwardAudioProtoMessage, nullptr, nullptr);
 #if defined(ENABLE_FLATBUF_SERVER) || defined(ENABLE_PROTOBUF_SERVER)
-			disconnect(_hyperion, &Hyperion::forwardBufferMessage, nullptr, nullptr);
+			disconnect(_hyperion, &IHyperion::forwardBufferMessage, nullptr, nullptr);
 #endif
-			connect(_hyperion, &Hyperion::forwardSystemProtoMessage, this, &MessageForwarder::forwardFlatbufferMessage, Qt::UniqueConnection);
+			connect(_hyperion, &IHyperion::forwardSystemProtoMessage, this, &MessageForwarder::forwardFlatbufferMessage, Qt::UniqueConnection);
 			break;
 		case hyperion::COMP_V4L:
-			disconnect(_hyperion, &Hyperion::forwardSystemProtoMessage, nullptr, nullptr);
-			disconnect(_hyperion, &Hyperion::forwardAudioProtoMessage, nullptr, nullptr);
+			disconnect(_hyperion, &IHyperion::forwardSystemProtoMessage, nullptr, nullptr);
+			disconnect(_hyperion, &IHyperion::forwardAudioProtoMessage, nullptr, nullptr);
 #if defined(ENABLE_FLATBUF_SERVER) || defined(ENABLE_PROTOBUF_SERVER)
-			disconnect(_hyperion, &Hyperion::forwardBufferMessage, nullptr, nullptr);
+			disconnect(_hyperion, &IHyperion::forwardBufferMessage, nullptr, nullptr);
 #endif
-			connect(_hyperion, &Hyperion::forwardV4lProtoMessage, this, &MessageForwarder::forwardFlatbufferMessage, Qt::UniqueConnection);
+			connect(_hyperion, &IHyperion::forwardV4lProtoMessage, this, &MessageForwarder::forwardFlatbufferMessage, Qt::UniqueConnection);
 			break;
 		case hyperion::COMP_AUDIO:
-			disconnect(_hyperion, &Hyperion::forwardSystemProtoMessage, nullptr, nullptr);
-			disconnect(_hyperion, &Hyperion::forwardV4lProtoMessage, nullptr, nullptr);
+			disconnect(_hyperion, &IHyperion::forwardSystemProtoMessage, nullptr, nullptr);
+			disconnect(_hyperion, &IHyperion::forwardV4lProtoMessage, nullptr, nullptr);
 #if defined(ENABLE_FLATBUF_SERVER) || defined(ENABLE_PROTOBUF_SERVER)
-			disconnect(_hyperion, &Hyperion::forwardBufferMessage, nullptr, nullptr);
+			disconnect(_hyperion, &IHyperion::forwardBufferMessage, nullptr, nullptr);
 #endif
-			connect(_hyperion, &Hyperion::forwardAudioProtoMessage, this, &MessageForwarder::forwardFlatbufferMessage, Qt::UniqueConnection);
+			connect(_hyperion, &IHyperion::forwardAudioProtoMessage, this, &MessageForwarder::forwardFlatbufferMessage, Qt::UniqueConnection);
 			break;
 #if defined(ENABLE_FLATBUF_SERVER)
 		case hyperion::COMP_FLATBUFSERVER:
@@ -185,18 +185,18 @@ void MessageForwarder::handlePriorityChanges(int priority)
 		case hyperion::COMP_PROTOSERVER:
 #endif
 #if defined(ENABLE_FLATBUF_SERVER) || defined(ENABLE_PROTOBUF_SERVER)
-			disconnect(_hyperion, &Hyperion::forwardAudioProtoMessage, nullptr, nullptr);
-			disconnect(_hyperion, &Hyperion::forwardSystemProtoMessage, nullptr, nullptr);
-			disconnect(_hyperion, &Hyperion::forwardV4lProtoMessage, nullptr, nullptr);
-			connect(_hyperion, &Hyperion::forwardBufferMessage, this, &MessageForwarder::forwardFlatbufferMessage, Qt::UniqueConnection);
+			disconnect(_hyperion, &IHyperion::forwardAudioProtoMessage, nullptr, nullptr);
+			disconnect(_hyperion, &IHyperion::forwardSystemProtoMessage, nullptr, nullptr);
+			disconnect(_hyperion, &IHyperion::forwardV4lProtoMessage, nullptr, nullptr);
+			connect(_hyperion, &IHyperion::forwardBufferMessage, this, &MessageForwarder::forwardFlatbufferMessage, Qt::UniqueConnection);
 			break;
 #endif
 		default:
-			disconnect(_hyperion, &Hyperion::forwardSystemProtoMessage, nullptr, nullptr);
-			disconnect(_hyperion, &Hyperion::forwardV4lProtoMessage, nullptr, nullptr);
-			disconnect(_hyperion, &Hyperion::forwardAudioProtoMessage, nullptr, nullptr);
+			disconnect(_hyperion, &IHyperion::forwardSystemProtoMessage, nullptr, nullptr);
+			disconnect(_hyperion, &IHyperion::forwardV4lProtoMessage, nullptr, nullptr);
+			disconnect(_hyperion, &IHyperion::forwardAudioProtoMessage, nullptr, nullptr);
 #if defined(ENABLE_FLATBUF_SERVER) || defined(ENABLE_PROTOBUF_SERVER)
-			disconnect(_hyperion, &Hyperion::forwardBufferMessage, nullptr, nullptr);
+			disconnect(_hyperion, &IHyperion::forwardBufferMessage, nullptr, nullptr);
 #endif
 			break;
 		}
@@ -274,7 +274,7 @@ int MessageForwarder::startJsonTargets(const QJsonObject& config)
 				Info(_log, "Forwarding now to JSON-target host: %s port: %u", QSTRING_CSTR(targetHost.host.toString()), targetHost.port);
 			}
 
-			connect(_hyperion, &Hyperion::forwardJsonMessage, this, &MessageForwarder::forwardJsonMessage, Qt::UniqueConnection);
+			connect(_hyperion, &IHyperion::forwardJsonMessage, this, &MessageForwarder::forwardJsonMessage, Qt::UniqueConnection);
 		}
 	}
 	return _jsonTargets.size();
@@ -285,7 +285,7 @@ void MessageForwarder::stopJsonTargets()
 {
 	if (!_jsonTargets.isEmpty())
 	{
-		disconnect(_hyperion, &Hyperion::forwardJsonMessage, nullptr, nullptr);
+		disconnect(_hyperion, &IHyperion::forwardJsonMessage, nullptr, nullptr);
 		for (const auto& targetHost : std::as_const(_jsonTargets))
 		{
 			Info(_log, "Stopped forwarding to JSON-target host: %s port: %u", QSTRING_CSTR(targetHost.host.toString()), targetHost.port);
@@ -386,11 +386,11 @@ void MessageForwarder::stopFlatbufferTargets()
 {
 	if (!_flatbufferTargets.isEmpty())
 	{
-		disconnect(_hyperion, &Hyperion::forwardSystemProtoMessage, nullptr, nullptr);
-		disconnect(_hyperion, &Hyperion::forwardV4lProtoMessage, nullptr, nullptr);
-		disconnect(_hyperion, &Hyperion::forwardAudioProtoMessage, nullptr, nullptr);
+		disconnect(_hyperion, &IHyperion::forwardSystemProtoMessage, nullptr, nullptr);
+		disconnect(_hyperion, &IHyperion::forwardV4lProtoMessage, nullptr, nullptr);
+		disconnect(_hyperion, &IHyperion::forwardAudioProtoMessage, nullptr, nullptr);
 #if defined(ENABLE_FLATBUF_SERVER) || defined(ENABLE_PROTOBUF_SERVER)
-		disconnect(_hyperion, &Hyperion::forwardBufferMessage, nullptr, nullptr);
+		disconnect(_hyperion, &IHyperion::forwardBufferMessage, nullptr, nullptr);
 #endif
 
 		if (_messageForwarderFlatBufHelper != nullptr)

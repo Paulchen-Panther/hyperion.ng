@@ -1,3 +1,26 @@
+# Priority muxer, independent of the hyperion target
+add_library(priority-muxer
+	${CMAKE_SOURCE_DIR}/include/hyperion/PriorityMuxer.h
+	${CMAKE_SOURCE_DIR}/libsrc/hyperion/PriorityMuxer.cpp
+)
+
+target_link_libraries(priority-muxer
+	hyperion-utils
+	Qt${QT_VERSION_MAJOR}::Core
+)
+
+# Abstract Hyperion instance interface, so that components don't need to link the hyperion target
+add_library(hyperion-interface
+	${CMAKE_SOURCE_DIR}/include/hyperion/IHyperion.h
+	${CMAKE_SOURCE_DIR}/libsrc/hyperion/IHyperion.cpp
+)
+
+target_link_libraries(hyperion-interface
+	priority-muxer
+	hyperion-utils
+	Qt${QT_VERSION_MAJOR}::Core
+)
+
 add_library(hyperion
 	# Authorization Manager
 	${CMAKE_SOURCE_DIR}/include/hyperion/AuthManager.h
@@ -34,9 +57,6 @@ add_library(hyperion
 	# Led Color Transform
 	${CMAKE_SOURCE_DIR}/include/hyperion/MultiColorAdjustment.h
 	${CMAKE_SOURCE_DIR}/libsrc/hyperion/MultiColorAdjustment.cpp
-	# Priority Muxer
-	${CMAKE_SOURCE_DIR}/include/hyperion/PriorityMuxer.h
-	${CMAKE_SOURCE_DIR}/libsrc/hyperion/PriorityMuxer.cpp
 	# Utility methods for Hyperion class
 	${CMAKE_SOURCE_DIR}/include/hyperion/HyperionUtils.h
 	# Settings Manager
@@ -45,6 +65,8 @@ add_library(hyperion
 )
 
 target_link_libraries(hyperion
+	hyperion-interface
+	priority-muxer
 	blackborder
 	grabber-base
 	events

@@ -48,7 +48,7 @@
 #endif
 
 Hyperion::Hyperion(quint8 instance, bool readonlyMode)
-	: QObject()
+	: IHyperion()
 	, _instIndex(instance)
 	, _settingsManager(new SettingsManager(instance, this, readonlyMode))
 	, _componentRegister(nullptr)
