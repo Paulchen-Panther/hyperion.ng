@@ -14,8 +14,6 @@
 // Local Hyperion includes
 #include "BlackBorderDetector.h"
 
-class Hyperion;
-
 namespace hyperion
 {
 	///
@@ -26,7 +24,12 @@ namespace hyperion
 	{
 		Q_OBJECT
 	public:
-		BlackBorderProcessor(Hyperion* hyperion, QObject* parent);
+		BlackBorderProcessor(quint8 instanceIndex, QObject* parent);
+
+		///
+		/// Disables the detector, if the black-border service is not available
+		///
+		void setServiceUnavailable();
 
 		///
 		/// Return the current (detected) border
@@ -99,7 +102,7 @@ namespace hyperion
 			const bool borderUpdated = updateBorder(imageBorder);
 			return borderUpdated;
 		}
-	private slots:
+	public slots:
 		///
 		/// @brief Handle settings update from Hyperion Settingsmanager emit or this constructor
 		/// @param type   settingType from enum
@@ -112,9 +115,15 @@ namespace hyperion
 		///
 		void handleCompStateChangeRequest(hyperion::Components component, bool enable);
 
+	signals:
+		///
+		/// @brief Emitted when the processor changes the state of the black-border component
+		///
+		void componentStateChanged(hyperion::Components component, bool enabled);
+
 	private:
-		/// Hyperion instance
-		Hyperion* _hyperion;
+		/// Hyperion instance index, used for logging
+		quint8 _instanceIndex;
 
 		///
 		/// Updates the current border based on the newly detected border. Returns true if the

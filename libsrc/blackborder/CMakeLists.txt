@@ -6,6 +6,5 @@ add_library(blackborder
 )
 
 target_link_libraries(blackborder
- 	hyperion-utils
-	hyperion
+	hyperion-utils
 )

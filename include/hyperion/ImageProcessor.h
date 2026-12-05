@@ -253,6 +253,9 @@ private:
 		}
 	}
 
+private:
+	void handleBlackBorderSettings(settings::type type, const QJsonDocument& config);
+
 private slots:
 	void handleSettingsUpdate(settings::type type, const QJsonDocument& config);
 

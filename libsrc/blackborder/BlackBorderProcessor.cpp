@@ -1,16 +1,14 @@
 #include <iostream>
 #include <cmath>
 
-#include <hyperion/Hyperion.h>
-
 // Blackborder includes
 #include <blackborder/BlackBorderProcessor.h>
 
 using namespace hyperion;
 
-BlackBorderProcessor::BlackBorderProcessor(Hyperion* hyperion, QObject* parent)
+BlackBorderProcessor::BlackBorderProcessor(quint8 instanceIndex, QObject* parent)
 	: QObject(parent)
-	, _hyperion(hyperion)
+	, _instanceIndex(instanceIndex)
 	, _enabled(false)
 	, _unknownSwitchCnt(600)
 	, _borderSwitchCnt(50)
@@ -26,15 +24,6 @@ BlackBorderProcessor::BlackBorderProcessor(Hyperion* hyperion, QObject* parent)
 	, _hardDisabled(false)
 	, _userEnabled(false)
 {
-	// init
-	handleSettingsUpdate(settings::BLACKBORDER, _hyperion->getSetting(settings::BLACKBORDER));
-
-	// listen for settings updates
-	connect(_hyperion, &Hyperion::settingsChanged, this, &BlackBorderProcessor::handleSettingsUpdate);
-
-	// listen for component state changes
-	connect(_hyperion, &Hyperion::compStateChangeRequest, this, &BlackBorderProcessor::handleCompStateChangeRequest);
-
 	_detector = std::make_unique<BlackBorderDetector>(_oldThreshold);
 }
 
@@ -42,33 +31,24 @@ void BlackBorderProcessor::handleSettingsUpdate(settings::type type, const QJson
 {
 	if(type == settings::BLACKBORDER)
 	{
-		if (_hyperion->isComponentEnabled(COMP_BLACKBORDER) == -1)
+		const QJsonObject& obj = config.object();
+		_unknownSwitchCnt = obj["unknownFrameCnt"].toInt(600);
+		_borderSwitchCnt = obj["borderFrameCnt"].toInt(50);
+		_maxInconsistentCnt = obj["maxInconsistentCnt"].toInt(10);
+		_blurRemoveCnt = obj["blurRemoveCnt"].toInt(1);
+		_detectionMode = obj["mode"].toString("default");
+		const double newThreshold = obj["threshold"].toDouble(5.0) / 100.0;
+
+		if (fabs(_oldThreshold - newThreshold) > std::numeric_limits<double>::epsilon())
 		{
-			//Disable, if service is not available
-			_enabled = false;
-			_userEnabled = false;
+			_oldThreshold = newThreshold;
+			_detector = std::make_unique<BlackBorderDetector>(_oldThreshold);
 		}
-		else
-		{
-			const QJsonObject& obj = config.object();
-			_unknownSwitchCnt = obj["unknownFrameCnt"].toInt(600);
-			_borderSwitchCnt = obj["borderFrameCnt"].toInt(50);
-			_maxInconsistentCnt = obj["maxInconsistentCnt"].toInt(10);
-			_blurRemoveCnt = obj["blurRemoveCnt"].toInt(1);
-			_detectionMode = obj["mode"].toString("default");
-			const double newThreshold = obj["threshold"].toDouble(5.0) / 100.0;
 
-			if (fabs(_oldThreshold - newThreshold) > std::numeric_limits<double>::epsilon())
-			{
-				_oldThreshold = newThreshold;
-				_detector = std::make_unique<BlackBorderDetector>(_oldThreshold);
-			}
+		Debug(Logger::getInstance("BLACKBORDER", "I"+QString::number(_instanceIndex)), "Set mode to: %s", QSTRING_CSTR(_detectionMode));
 
-			Debug(Logger::getInstance("BLACKBORDER", "I"+QString::number(_hyperion->getInstanceIndex())), "Set mode to: %s", QSTRING_CSTR(_detectionMode));
-
-			// eval the comp state
-			handleCompStateChangeRequest(hyperion::COMP_BLACKBORDER, obj["enable"].toBool(true));
-		}
+		// eval the comp state
+		handleCompStateChangeRequest(hyperion::COMP_BLACKBORDER, obj["enable"].toBool(true));
 	}
 }
 
@@ -88,8 +68,14 @@ void BlackBorderProcessor::handleCompStateChangeRequest(hyperion::Components com
 			_enabled = enable;
 		}
 
-		_hyperion->setNewComponentState(hyperion::COMP_BLACKBORDER, enable);
+		emit componentStateChanged(hyperion::COMP_BLACKBORDER, enable);
 	}
+}
+
+void BlackBorderProcessor::setServiceUnavailable()
+{
+	_enabled = false;
+	_userEnabled = false;
 }
 
 void BlackBorderProcessor::setHardDisable(bool disable)

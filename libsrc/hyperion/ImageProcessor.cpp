@@ -87,7 +87,7 @@ ImageProcessor::ImageProcessor(const LedString& ledString, Hyperion* hyperion)
 	: QObject(hyperion)
 	, _log(nullptr)
 	, _ledString(ledString)
-	, _borderProcessor(new BlackBorderProcessor(hyperion, this))
+	, _borderProcessor(new BlackBorderProcessor(hyperion->getInstanceIndex(), this))
 	, _imageToLedColors(nullptr)
 	, _mappingType(0)
 	, _userMappingType(0)
@@ -99,6 +99,14 @@ ImageProcessor::ImageProcessor(const LedString& ledString, Hyperion* hyperion)
 	QString subComponent = hyperion->property("instance").toString();
 	_log= Logger::getInstance("IMAGETOLED", subComponent);
 
+	// the black-border processor is independent of Hyperion, so it is wired up here
+	connect(_borderProcessor, &hyperion::BlackBorderProcessor::componentStateChanged, _hyperion, &Hyperion::setNewComponentState);
+	connect(_hyperion, &Hyperion::compStateChangeRequest, _borderProcessor, &hyperion::BlackBorderProcessor::handleCompStateChangeRequest);
+	connect(_hyperion, &Hyperion::settingsChanged, this, [this](settings::type type, const QJsonDocument& config) {
+		handleBlackBorderSettings(type, config);
+	});
+	handleBlackBorderSettings(settings::BLACKBORDER, _hyperion->getSetting(settings::BLACKBORDER));
+
 	// init
 	handleSettingsUpdate(settings::COLOR, _hyperion->getSetting(settings::COLOR));
 	// listen for changes in color - ledmapping
@@ -107,6 +115,23 @@ ImageProcessor::ImageProcessor(const LedString& ledString, Hyperion* hyperion)
 
 ImageProcessor::~ImageProcessor()
 {
+}
+
+void ImageProcessor::handleBlackBorderSettings(settings::type type, const QJsonDocument& config)
+{
+	if (type != settings::BLACKBORDER)
+	{
+		return;
+	}
+
+	if (_hyperion->isComponentEnabled(hyperion::COMP_BLACKBORDER) == -1)
+	{
+		_borderProcessor->setServiceUnavailable();
+	}
+	else
+	{
+		_borderProcessor->handleSettingsUpdate(type, config);
+	}
 }
 
 void ImageProcessor::handleSettingsUpdate(settings::type type, const QJsonDocument& config)
