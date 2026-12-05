@@ -8,7 +8,6 @@ add_library(database
 )
 
 target_link_libraries(database
-	hyperion
 	hyperion-utils
 	Qt${QT_VERSION_MAJOR}::Sql
 )

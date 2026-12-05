@@ -9,7 +9,6 @@
 #include <QTimer>
 #include <QDateTime>
 
-#include "hyperion/Hyperion.h"
 #include <utils/JsonUtils.h>
 
 //std includes

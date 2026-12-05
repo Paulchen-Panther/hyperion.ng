@@ -13,7 +13,7 @@
 #endif
 
 class LedDevice;
-class Hyperion;
+class IHyperion;
 
 typedef LedDevice* ( *LedDeviceCreateFuncType ) ( const QJsonObject& );
 typedef std::map<QString,LedDeviceCreateFuncType> LedDeviceRegistry;
@@ -25,7 +25,7 @@ class LedDeviceWrapper : public QObject
 {
 	Q_OBJECT
 public:
-	explicit LedDeviceWrapper(Hyperion* hyperion);
+	explicit LedDeviceWrapper(IHyperion* hyperion);
 	~LedDeviceWrapper() override;
 	///
 	/// @brief Constructs a new LedDevice, moves to thread and starts
@@ -132,7 +132,7 @@ private:
 
 private:
 	// parent Hyperion
-	Hyperion* _hyperion;
+	IHyperion* _hyperion;
 	// Pointer of current led device
 	LedDevice* _ledDevice;
 	// the enable state

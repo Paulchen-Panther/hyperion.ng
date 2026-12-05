@@ -7,7 +7,7 @@
 #include "LedDevice_headers.h"
 
 // util
-#include <hyperion/Hyperion.h>
+#include <hyperion/IHyperion.h>
 #include <utils/JsonUtils.h>
 
 // qt
@@ -23,7 +23,7 @@ LedDeviceRegistry LedDeviceWrapper::_ledDeviceMap {};
 	QMutex                 LedDeviceWrapper::_ledDeviceMapLock{ QMutex::Recursive };
 #endif
 
-LedDeviceWrapper::LedDeviceWrapper(Hyperion* hyperion)
+LedDeviceWrapper::LedDeviceWrapper(IHyperion* hyperion)
 	: QObject(hyperion)
 	, _hyperion(hyperion)
 	, _ledDevice(nullptr)

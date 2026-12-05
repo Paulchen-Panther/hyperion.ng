@@ -44,6 +44,9 @@ public:
 	virtual QJsonDocument getSetting(settings::type type) const = 0;
 
 public slots:
+	/// @brief Updates the priority muxer and (re)writes the led colors
+	virtual void update() = 0;
+
 	/// @brief Set a new state of a component
 	virtual void setNewComponentState(hyperion::Components component, bool state) = 0;
 

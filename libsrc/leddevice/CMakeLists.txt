@@ -98,7 +98,7 @@ add_library(leddevice
 )
 
 target_link_libraries(leddevice
-	hyperion
+	hyperion-interface
 	hyperion-utils
 )
 

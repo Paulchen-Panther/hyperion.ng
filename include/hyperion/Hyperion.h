@@ -117,7 +117,7 @@ public slots:
 	/// Updates the priority muxer with the current time and (re)writes the led color with applied
 	/// transforms.
 	///
-	void update();
+	void update() override;
 
 	///
 	/// Returns the number of attached leds
