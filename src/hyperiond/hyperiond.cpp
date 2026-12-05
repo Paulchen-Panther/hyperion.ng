@@ -74,6 +74,7 @@
 
 // InstanceManager Hyperion
 #include <hyperion/HyperionIManager.h>
+#include <hyperion/Hyperion.h>
  
 #if defined(ENABLE_EFFECTENGINE)
 // Init Python
@@ -559,7 +560,16 @@ void HyperionDaemon::createNetworkOutputServices()
 	// Create Message Forwarder in thread
 	_messageForwarderThread.reset(new QThread());
 	_messageForwarderThread->setObjectName("MessageForwarderThread");
-	_messageForwarder.reset(new MessageForwarder(getSetting(settings::NETFORWARD)));
+	_messageForwarder.reset(new MessageForwarder(getSetting(settings::NETFORWARD), [](quint8 instance) -> QSharedPointer<IHyperion> {
+		if (auto mgr = HyperionIManager::getInstanceWeak().toStrongRef())
+		{
+			if (mgr->isInstanceRunning(instance))
+			{
+				return qSharedPointerCast<IHyperion>(mgr->getHyperionInstance(instance));
+			}
+		}
+		return nullptr;
+	}));
 	_messageForwarder->moveToThread(_messageForwarderThread.get());
 
 	connect(_messageForwarderThread.get(), &QThread::started, _messageForwarder.get(), &MessageForwarder::init);

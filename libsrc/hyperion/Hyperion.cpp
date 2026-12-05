@@ -60,7 +60,7 @@ namespace
 } // End of constants
 
 Hyperion::Hyperion(quint8 instance, QObject* parent)
-    : QObject(parent)
+    : IHyperion(parent)
     , _instIndex(instance)
     , _settingsManager(nullptr)
     , _componentRegister(nullptr)

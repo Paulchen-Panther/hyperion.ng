@@ -4,6 +4,7 @@
 #include <vector>
 #include <map>
 #include <cstdint>
+#include <functional>
 #include <limits>
 
 // QT includes
@@ -36,7 +37,7 @@ Q_DECLARE_LOGGING_CATEGORY(forwarder_flow);
 Q_DECLARE_LOGGING_CATEGORY(forwarder_write);
 
 // Forward declaration
-class Hyperion;
+class IHyperion;
 class QTcpSocket;
 class FlatBufferConnection;
 class MessageForwarderFlatbufferClientsHelper;
@@ -74,7 +75,10 @@ class MessageForwarder : public QObject
 {
 	Q_OBJECT
 public:
-	explicit MessageForwarder(const QJsonDocument& config);
+	/// Returns the running instance with the given index, or a null pointer if it isn't running
+	using InstanceProvider = std::function<QSharedPointer<IHyperion>(quint8)>;
+
+	explicit MessageForwarder(const QJsonDocument& config, InstanceProvider instanceProvider);
 	~MessageForwarder() override;
 
 	void addJsonTarget(const QJsonObject& targetConfig);
@@ -164,7 +168,9 @@ private:
 
 	/// Hyperion instance forwarded
 	///  Hyperion instance
-	QWeakPointer<Hyperion> _hyperionWeak;
+	QWeakPointer<IHyperion> _hyperionWeak;
+
+	InstanceProvider _instanceProvider;
 
 	/// Muxer instance
 	QWeakPointer<PriorityMuxer> _muxerWeak;
