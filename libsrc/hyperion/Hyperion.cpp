@@ -22,7 +22,7 @@
 #include <utils/GlobalSignals.h>
 #include <utils/JsonUtils.h>
 #include <utils/Logger.h>
-#include <utils/hyperion.h>
+#include <hyperion/HyperionUtils.h>
 
 // LedDevice includes
 #include <leddevice/LedDeviceWrapper.h>
@@ -60,7 +60,7 @@ namespace
 } // End of constants
 
 Hyperion::Hyperion(quint8 instance, QObject* parent)
-    : QObject(parent)
+    : IHyperion(parent)
     , _instIndex(instance)
     , _settingsManager(nullptr)
     , _componentRegister(nullptr)

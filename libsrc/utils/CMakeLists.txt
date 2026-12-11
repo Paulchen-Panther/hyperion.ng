@@ -95,8 +95,6 @@ add_library(hyperion-utils
 	${CMAKE_SOURCE_DIR}/include/utils/ThreadUtils.h
 	# Semver namespace
 	${CMAKE_SOURCE_DIR}/include/utils/version.hpp
-	# Utility methods for Hyperion class
-	${CMAKE_SOURCE_DIR}/include/utils/hyperion.h
 	# Oklab color space
 	${CMAKE_SOURCE_DIR}/dependencies/include/oklab/ok_color.h
 	# Performance tester
@@ -104,7 +102,6 @@ add_library(hyperion-utils
 )
 
 target_link_libraries(hyperion-utils
-	hyperion
 	Qt${QT_VERSION_MAJOR}::Core
 	Qt${QT_VERSION_MAJOR}::Gui
 	Qt${QT_VERSION_MAJOR}::Network

@@ -4,9 +4,14 @@ add_library(forwarder
 )
 
 target_link_libraries(forwarder
-	hyperion
+	hyperion-interface
 	hyperion-utils
+	database
 )
+
+if(ENABLE_MDNS)
+	target_link_libraries(forwarder mdns)
+endif()
 
 if(ENABLE_FLATBUF_CONNECT)
 	target_link_libraries(forwarder flatbufconnect)
