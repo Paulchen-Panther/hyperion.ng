@@ -79,7 +79,7 @@ jobs:
         shell: bash
         run: |
           mkdir deploy
-          docker run --rm --platform=${{ matrix.os.architecture[1] }} \
+          docker run --rm --platform=${{ matrix.os.architecture[1] }} ${{ env.ENTRYPOINT }} \
             -v "${{ github.workspace }}/deploy:/deploy" \
             -v "${{ github.workspace }}:/source:rw" \
             -v "/tmp/deps:/tmp/deps:rw" \
@@ -90,12 +90,14 @@ jobs:
             ghcr.io/hyperion-project/debian:${{ env.DOCKER_TAG }} \
             /bin/bash -c "
               git config --global --add safe.directory /source &&
+              apt-get install -y ccache &&
               cmake --preset linux-${{ env.BUILD_TYPE }} ${{ steps.cache.outputs.cmake-args }} -DUSE_PRE_BUILT_DEPS=ON -DPLATFORM=${{ matrix.os.platform }} ${{ env.CPACK_SYSTEM_PROCESSOR }} &&
               cmake --build --preset linux-${{ env.BUILD_TYPE }} --target package &&
               cp /source/build/Hyperion-* /deploy/ 2>/dev/null"
         env:
           DOCKER_TAG: ${{ format('{0}-qt6', inputs.codename) }}
           BUILD_TYPE: ${{ inputs.event_name == 'pull_request' && 'debug' || 'release' }}
+          ENTRYPOINT: ${{ matrix.os.architecture[0] == 'arm64' && '--entrypoint /usr/bin/env' || '' }}
           CPACK_SYSTEM_PROCESSOR: ${{ format('-DCPACK_SYSTEM_PROCESSOR={0}', matrix.target_lookup[format('{0}', matrix.os.architecture[0])]) || '' }}
 
       - name: 🧪 Test
