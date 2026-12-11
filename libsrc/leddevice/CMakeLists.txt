@@ -92,7 +92,10 @@ foreach(f ${Leddevice_SOURCES})
 	endif()
 endforeach()
 
-add_library(leddevice ${CMAKE_BINARY_DIR}/LedDevice_headers.h ${Leddevice_SOURCES})
+add_library(leddevice
+	${CMAKE_BINARY_DIR}/LedDevice_headers.h
+	${Leddevice_SOURCES}
+)
 
 target_link_libraries(leddevice
 	hyperion

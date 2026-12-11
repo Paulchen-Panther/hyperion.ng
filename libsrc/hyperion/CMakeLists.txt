@@ -13,11 +13,6 @@ add_library(hyperion
 	# Component Register
 	${CMAKE_SOURCE_DIR}/include/hyperion/ComponentRegister.h
 	${CMAKE_SOURCE_DIR}/libsrc/hyperion/ComponentRegister.cpp
-	# Grabber/Wrapper classes
-	${CMAKE_SOURCE_DIR}/include/hyperion/Grabber.h
-	${CMAKE_SOURCE_DIR}/libsrc/hyperion/Grabber.cpp
-	${CMAKE_SOURCE_DIR}/include/hyperion/GrabberWrapper.h
-	${CMAKE_SOURCE_DIR}/libsrc/hyperion/GrabberWrapper.cpp
 	# Hyperion + Resources
 	${CMAKE_SOURCE_DIR}/include/hyperion/Hyperion.h
 	${CMAKE_SOURCE_DIR}/libsrc/hyperion/Hyperion.cpp
@@ -43,6 +38,8 @@ add_library(hyperion
 	# Priority Muxer
 	${CMAKE_SOURCE_DIR}/include/hyperion/PriorityMuxer.h
 	${CMAKE_SOURCE_DIR}/libsrc/hyperion/PriorityMuxer.cpp
+	# Utility methods for Hyperion class
+	${CMAKE_SOURCE_DIR}/include/utils/hyperion.h
 	# Settings Manager
 	${CMAKE_SOURCE_DIR}/include/hyperion/SettingsManager.h
 	${CMAKE_SOURCE_DIR}/libsrc/hyperion/SettingsManager.cpp
@@ -50,6 +47,7 @@ add_library(hyperion
 
 target_link_libraries(hyperion
 	blackborder
+	grabber-base
 	events
 	hyperion-utils
 	leddevice

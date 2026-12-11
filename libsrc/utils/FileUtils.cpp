@@ -4,9 +4,6 @@
 #include <QDir>
 #include <QFileInfo>
 
-// hyperion include
-#include <hyperion/Hyperion.h>
-
 namespace FileUtils {
 
 	QString getBaseName(const QString& sourceFile)
