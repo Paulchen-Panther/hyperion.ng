@@ -15,8 +15,6 @@ target_include_directories(grabber
 		${CMAKE_SOURCE_DIR}/include
 )
 
-add_subdirectory(base)
-
 if(ENABLE_AMLOGIC)
 	add_subdirectory(amlogic)
 endif (ENABLE_AMLOGIC)
