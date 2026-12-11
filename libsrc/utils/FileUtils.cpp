@@ -4,6 +4,7 @@
 #include <QDir>
 #include <QFileInfo>
 
+
 namespace FileUtils {
 
 	QString getBaseName(const QString& sourceFile)

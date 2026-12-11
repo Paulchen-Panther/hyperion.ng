@@ -10,7 +10,7 @@
 #include <QWeakPointer>
 
 class LedDevice;
-class Hyperion;
+class IHyperion;
 
 using LedDeviceCreateFuncType = LedDevice* (*)( const QJsonObject& );
 using LedDeviceRegistry = QMap<QString,LedDeviceCreateFuncType>;
@@ -22,7 +22,7 @@ class LedDeviceWrapper : public QObject
 {
 	Q_OBJECT
 public:
-	explicit LedDeviceWrapper(const QSharedPointer<Hyperion>& hyperionInstance);
+	explicit LedDeviceWrapper(const QSharedPointer<IHyperion>& hyperionInstance);
 	~LedDeviceWrapper() override;
 	///
 	/// @brief Constructs a new LedDevice, moves to thread and starts
@@ -162,7 +162,7 @@ private:
 	QSharedPointer<Logger> _log;
 
 	/// Hyperion instance pointer
-	QWeakPointer<Hyperion> _hyperionWeak;
+	QWeakPointer<IHyperion> _hyperionWeak;
 
 	// Pointer to the current LED-device & its thread
 	QScopedPointer<LedDevice, QScopedPointerDeleteLater> _ledDevice;

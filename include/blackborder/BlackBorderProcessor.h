@@ -14,7 +14,7 @@
 // Local Hyperion includes
 #include "BlackBorderDetector.h"
 
-class Hyperion;
+class IHyperion;
 
 namespace hyperion
 {
@@ -26,7 +26,7 @@ namespace hyperion
 	{
 		Q_OBJECT
 	public:
-		BlackBorderProcessor(const QSharedPointer<Hyperion>& hyperionInstance, QObject* parent = nullptr);
+		BlackBorderProcessor(const QSharedPointer<IHyperion>& hyperionInstance, QObject* parent = nullptr);
 		~BlackBorderProcessor() override;
 
 		///
@@ -117,7 +117,7 @@ namespace hyperion
 
 	private:
 		/// Hyperion instance
-		QWeakPointer<Hyperion> _hyperionWeak;
+		QWeakPointer<IHyperion> _hyperionWeak;
 		
 		/// Logger instance
 		QSharedPointer<Logger> _log;

@@ -5,7 +5,7 @@
 #include <utils/Logger.h>
 
 // Hyperion includes
-#include <utils/hyperion.h>
+#include <hyperion/HyperionUtils.h>
 #include <hyperion/ImageToLedsMap.h>
 
 int main()
