@@ -3,6 +3,7 @@
 #include <QObject>
 #include <QJsonDocument>
 #include <QSharedPointer>
+#include <QList>
 #include <QSize>
 #include <QString>
 #include <QVector>
@@ -61,6 +62,16 @@ public slots:
 
 	/// @brief Set an image for the given priority
 	virtual bool setInputImage(int priority, const Image<ColorRgb>& image, int64_t timeout_ms = PriorityMuxer::ENDLESS, bool clearEffect = true) = 0;
+
+	/// @brief Clear the given priority
+	virtual bool clear(int priority, bool forceClearAll = false) = 0;
+
+	/// @return The list of active priorities
+	virtual QList<int> getActivePriorities() const = 0;
+
+	/// @brief Get the image scan area (0..1) of a LED
+	/// @return True on success
+	virtual bool getLedScanParameters(size_t led, double& hscanBegin, double& hscanEnd, double& vscanBegin, double& vscanEnd) const = 0;
 
 	/// @return The currently visible priority
 	virtual int getCurrentPriority() const = 0;

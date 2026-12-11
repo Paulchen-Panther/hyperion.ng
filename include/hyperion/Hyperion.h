@@ -205,7 +205,7 @@ public slots:
 	/// @param[in] forceClearAll Force the clear
 	/// @return              True on success else false (not found)
 	///
-	bool clear(int priority, bool forceClearAll=false);
+	bool clear(int priority, bool forceClearAll=false) override;
 
 #if defined(ENABLE_EFFECTENGINE)
 	/// #############
@@ -286,7 +286,10 @@ public slots:
 	///
 	/// @return The list with priorities
 	///
-	QList<int> getActivePriorities() const;
+	QList<int> getActivePriorities() const override;
+
+	/// @brief Get the image scan area (0..1) of a LED
+	bool getLedScanParameters(size_t led, double& hscanBegin, double& hscanEnd, double& vscanBegin, double& vscanEnd) const override;
 
 	///
 	/// Returns the information of all priority channels.

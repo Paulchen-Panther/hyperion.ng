@@ -593,6 +593,11 @@ bool Hyperion::isCurrentPriority(int priority) const
 	return getCurrentPriority() == priority;
 }
 
+bool Hyperion::getLedScanParameters(size_t led, double& hscanBegin, double& hscanEnd, double& vscanBegin, double& vscanEnd) const
+{
+	return !_imageProcessor.isNull() && _imageProcessor->getScanParameters(led, hscanBegin, hscanEnd, vscanBegin, vscanEnd);
+}
+
 QList<int> Hyperion::getActivePriorities() const
 {
 	return !_muxer.isNull() ? _muxer->getPriorities() : QList<int>();
