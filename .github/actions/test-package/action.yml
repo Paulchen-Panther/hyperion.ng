@@ -39,6 +39,9 @@ runs:
           echo "codename=${{ inputs.codename }}"
           echo "platform=${{ inputs.platform }}"
           echo "PACKAGES_DIR=${{ github.workspace }}/${{ inputs.packages_dir }}"
+          case "${{ inputs.platform }}" in
+            linux/arm64*) echo "ENTRYPOINT=/usr/bin/env" ;;
+          esac
         } > "$RUNNER_TEMP/test-package.env"
 
     - name: 🧪 Start container
