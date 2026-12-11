@@ -44,7 +44,8 @@
       "name": "prebuilt-deps",
       "hidden": true,
       "cacheVariables": {
-        "USE_PRE_BUILT_DEPS": "ON"
+        "USE_PRE_BUILT_DEPS": "ON",
+        "FETCH_PRE_BUILT_DEPS": "ON"
       }
     },
     {

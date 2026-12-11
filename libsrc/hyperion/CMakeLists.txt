@@ -70,6 +70,7 @@ target_link_libraries(hyperion
 	hyperion-interface
 	priority-muxer
 	blackborder
+	grabber-base
 	events
 	hyperion-utils
 	leddevice

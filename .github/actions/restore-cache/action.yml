@@ -1,0 +1,59 @@
+name: 'Setup Build Cache'
+description: 'Restores or saves ccache'
+
+inputs:
+  codename:
+    description: 'Debian codename (e.g. bookworm)'
+    required: true
+  architecture:
+    description: 'Target architecture (armv6 or armv7)'
+    required: true
+  build-type:
+    description: 'CMake build type (debug or release)'
+    required: true
+  read-only:
+    description: 'Set to true for PRs so caches are only read, never written'
+    required: false
+    default: 'false'
+
+outputs:
+  docker-args:
+    description: 'Volume mounts and environment variables for docker run'
+    value: ${{ steps.docker-params.outputs.args }}
+  cmake-args:
+    description: 'CMake flags for ccache and pre-built dependencies'
+    value: ${{ steps.export-params.outputs.cmake_args }}
+
+runs:
+  using: 'composite'
+  steps:
+    - name: 📁 Ensure cache directories exist
+      shell: bash
+      run: mkdir -p "${{ github.workspace }}/.ccache"
+
+    - name: ⚡ Restore ccache (Read-Only)
+      if: ${{ inputs.read-only == 'true' }}
+      uses: actions/cache/restore@v4
+      with:
+        path: ${{ github.workspace }}/.ccache
+        key: ccache-${{ inputs.codename }}-${{ inputs.architecture }}-${{ inputs.build-type }}-${{ github.sha }}
+        restore-keys: |
+          ccache-${{ inputs.codename }}-${{ inputs.architecture }}-${{ inputs.build-type }}-
+
+    - name: ⚡ Cache ccache (Read & Write)
+      if: ${{ inputs.read-only != 'true' }}
+      uses: actions/cache@v4
+      with:
+        path: ${{ github.workspace }}/.ccache
+        key: ccache-${{ inputs.codename }}-${{ inputs.architecture }}-${{ inputs.build-type }}-${{ github.sha }}
+        restore-keys: |
+          ccache-${{ inputs.codename }}-${{ inputs.architecture }}-${{ inputs.build-type }}-
+
+    - name: ⚙️ Export Docker & CMake arguments
+      id: export-params
+      shell: bash
+      run: |
+        DOCKER_ARGS="-v '${{ github.workspace }}/.ccache:/ccache:rw' -e CCACHE_DIR='/ccache' -e CCACHE_BASEDIR='/source' -e CCACHE_COMPRESS='1' -e CCACHE_MAXSIZE='500M'"
+        CMAKE_ARGS="-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DUSE_PRE_BUILT_DEPS=ON"
+        echo "docker_args=$DOCKER_ARGS" >> "$GITHUB_OUTPUT"
+        echo "cmake_args=$CMAKE_ARGS" >> "$GITHUB_OUTPUT"

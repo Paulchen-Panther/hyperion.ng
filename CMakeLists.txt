@@ -243,11 +243,6 @@ if("${PLATFORM}" MATCHES "osx")
 	include_directories("/opt/X11/include/")
 	set(DEFAULT_OSX         ON)
 	set(DEFAULT_AUDIO       OFF)
-
-elseif ("${PLATFORM}" MATCHES "windows")
-	if(${CMAKE_SYSTEM_PROCESSOR} MATCHES "i386|i686|amd64|x86_64|AMD64")
-		set(DEFAULT_DX       OFF)
-	endif()
 elseif ("${PLATFORM}" MATCHES "rpi")
 	set(DEFAULT_DISPMANX   ON)
 	set(DEFAULT_DEV_WS281XPWM  ON)
@@ -255,7 +250,6 @@ elseif ("${PLATFORM}" MATCHES "^amlogic")
 	set(DEFAULT_AMLOGIC     ON)
     if("${PLATFORM}" MATCHES "-dev$")
 		set(DEFAULT_AMLOGIC     ON)
-		set(DEFAULT_DISPMANX    OFF)
 		set(DEFAULT_QT          OFF)
 		set(DEFAULT_CEC         OFF)
 	endif()
@@ -265,7 +259,6 @@ elseif ("${PLATFORM}" MATCHES "^x11")
 	set(DEFAULT_X11        ON)
 	set(DEFAULT_XCB        ON)
 	if("${PLATFORM}" MATCHES "-dev$")
-		set(DEFAULT_AMLOGIC    ON)
 		set(DEFAULT_DEV_WS281XPWM  ON)
 	endif()
 elseif ("${PLATFORM}" STREQUAL "imx6")
@@ -279,16 +272,17 @@ endif()
 
 string(TOUPPER "-DPLATFORM_${PLATFORM}" PLATFORM_DEFINE)
 string(REPLACE "-DEV" "" PLATFORM_DEFINE "${PLATFORM_DEFINE}")
-ADD_DEFINITIONS(${PLATFORM_DEFINE})
+add_definitions(${PLATFORM_DEFINE})
 
 #=============================================================================
 # Set the build options
 #=============================================================================
 
-option(USE_PRE_BUILT_DEPS "Build Hyperion with previously created dependencies (see also PRE_BUILT_DEPS_DIR)" ${DEFAULT_PRE_BUILT_DEPS})
-option(FETCH_PRE_BUILT_DEPS "Download the pre-built dependencies if PRE_BUILT_DEPS_DIR is not set" ON)
-set(PRE_BUILT_DEPS_DIR "" CACHE STRING "The folder in which the previously created dependencies are located")
-message(STATUS "USE_PRE_BUILT_DEPS = ${USE_PRE_BUILT_DEPS}")
+### Pre-built dependencies
+
+setHyperionOption(USE_PRE_BUILT_DEPS "Build Hyperion with previously created dependencies (see also PRE_BUILT_DEPS_DIR)" ${DEFAULT_PRE_BUILT_DEPS})
+setHyperionOption(FETCH_PRE_BUILT_DEPS "Download the pre-built dependencies if PRE_BUILT_DEPS_DIR is not set" ON)
+set(PRE_BUILT_DEPS_DIR "" CACHE PATH "The folder in which the previously created dependencies are located")
 
 if(USE_PRE_BUILT_DEPS AND NOT PRE_BUILT_DEPS_DIR)
 	if(FETCH_PRE_BUILT_DEPS)
@@ -334,8 +328,9 @@ if(USE_PRE_BUILT_DEPS)
 	set(DEFAULT_USE_SYSTEM_QMDNS_LIBS       ON)
 endif()
 
-option(HYPERION_LIGHT "Build Hyperion with a reduced set of functionality" ${DEFAULT_HYPERION_LIGHT})
-message(STATUS "HYPERION_LIGHT = ${HYPERION_LIGHT}")
+### Hyperion Light Option
+
+setHyperionOption(HYPERION_LIGHT "Build Hyperion with a reduced set of functionality" ${DEFAULT_HYPERION_LIGHT})
 
 if(HYPERION_LIGHT)
 	message(STATUS "HYPERION_LIGHT: Hyperion is build with a reduced set of functionality.")
@@ -358,10 +353,10 @@ if(HYPERION_LIGHT)
 	set(DEFAULT_AUDIO                       OFF)
 
 	# Disable Input Servers
-	SET(DEFAULT_BOBLIGHT_SERVER             OFF)
-	SET(DEFAULT_CEC                         OFF)
-	SET(DEFAULT_FLATBUF_SERVER              OFF)
-	SET(DEFAULT_PROTOBUF_SERVER             OFF)
+	set(DEFAULT_BOBLIGHT_SERVER             OFF)
+	set(DEFAULT_CEC                         OFF)
+	set(DEFAULT_FLATBUF_SERVER              OFF)
+	set(DEFAULT_PROTOBUF_SERVER             OFF)
 
 	# Disable Output Connectors
 	set(DEFAULT_FORWARDER                   OFF)
@@ -372,215 +367,110 @@ if(HYPERION_LIGHT)
 	set(DEFAULT_EXPERIMENTAL                OFF)
 	set(DEFAULT_REMOTE_CTL                  OFF)
 
-	set(ENABLE_JSONCHECKS                    ON)
-	set(ENABLE_DEPLOY_DEPENDENCIES           ON)
+	set(DEFAULT_JSONCHECKS                  ON)
+	set(DEFAULT_DEPLOY_DEPENDENCIES         ON)
 endif()
 
-message(STATUS "Grabber options:")
+### Grabber Options
 
-addIndent(" - ")
+hyperionOptionsSection("Grabber options")
+setHyperionOption(ENABLE_AMLOGIC "Enable the AMLOGIC video grabber" ${DEFAULT_AMLOGIC})
+setHyperionOption(ENABLE_DISPMANX "Enable the RPi dispmanx grabber" ${DEFAULT_DISPMANX})
+setHyperionOption(ENABLE_DDA "Enable the DXGI DDA grabber" ${DEFAULT_DDA})
+setHyperionOption(ENABLE_DRM "Enable the DRM grabber" ${DEFAULT_DRM} ENABLE_AMLOGIC ON)
+setHyperionOption(ENABLE_DX "Enable the DirectX grabber" ${DEFAULT_DX})
+setHyperionOption(ENABLE_FB "Enable the framebuffer grabber" ${DEFAULT_FB} ENABLE_AMLOGIC ON)
+setHyperionOption(ENABLE_MF "Enable the Media Foundation grabber" ${DEFAULT_MF})
+setHyperionOption(ENABLE_OSX "Enable the OSX grabber" ${DEFAULT_OSX})
+setHyperionOption(ENABLE_QT "Enable the Qt grabber" ${DEFAULT_QT})
+setHyperionOption(ENABLE_V4L2 "Enable the V4L2 grabber" ${DEFAULT_V4L2})
+setHyperionOption(ENABLE_X11 "Enable the X11 grabber" ${DEFAULT_X11})
+setHyperionOption(ENABLE_XCB "Enable the XCB grabber" ${DEFAULT_XCB})
+setHyperionOption(ENABLE_WAYLAND "Enable the Wayland grabber (xdg-desktop-portal)" ${DEFAULT_WAYLAND})
+setHyperionOption(ENABLE_GAMESCOPE "Enable the Gamescope grabber (direct PipeWire, no portal)" ${DEFAULT_GAMESCOPE})
+setHyperionOption(ENABLE_AUDIO "Enable the AUDIO grabber" ${DEFAULT_AUDIO})
 
-option(ENABLE_AMLOGIC "Enable the AMLOGIC video grabber" ${DEFAULT_AMLOGIC})
-message(STATUS "ENABLE_AMLOGIC = ${ENABLE_AMLOGIC}")
+### Input Options
 
-option(ENABLE_DISPMANX "Enable the RPi dispmanx grabber" ${DEFAULT_DISPMANX})
-message(STATUS "ENABLE_DISPMANX = ${ENABLE_DISPMANX}")
+hyperionOptionsSection("Input options")
+setHyperionOption(ENABLE_BOBLIGHT_SERVER "Enable BOBLIGHT server" ${DEFAULT_BOBLIGHT_SERVER})
+setHyperionOption(ENABLE_CEC "Enable the libcec and CEC control" ${DEFAULT_CEC})
+setHyperionOption(ENABLE_FLATBUF_SERVER "Enable Flatbuffers server" ${DEFAULT_FLATBUF_SERVER})
+setHyperionOption(ENABLE_PROTOBUF_SERVER "Enable Protocol Buffers server" ${DEFAULT_PROTOBUF_SERVER})
 
-option(ENABLE_DDA "Enable the DXGI DDA grabber" ${DEFAULT_DDA})
-message(STATUS "ENABLE_DDA = ${ENABLE_DDA}")
+### Output Options
 
-if(ENABLE_AMLOGIC)
-	set(ENABLE_DRM ON)
-else()
-	option(ENABLE_DRM "Enable the DRM grabber" ${DEFAULT_DRM})
-endif()
-message(STATUS "ENABLE_DRM = ${ENABLE_DRM}")
+hyperionOptionsSection("Output options")
+setHyperionOption(ENABLE_FORWARDER "Enable Hyperion forwarding" ${DEFAULT_FORWARDER})
+setHyperionOption(ENABLE_FLATBUF_CONNECT "Enable Flatbuffers connecting remotely" ${DEFAULT_FLATBUF_CONNECT} ENABLE_FORWARDER ON)
 
-option(ENABLE_DX "Enable the DirectX grabber" ${DEFAULT_DX})
-message(STATUS "ENABLE_DX = ${ENABLE_DX}")
+### LED-Device Options
 
-if(ENABLE_AMLOGIC)
-	set(ENABLE_FB ON)
-else()
-	option(ENABLE_FB " Enable the framebuffer grabber" ${DEFAULT_FB})
-endif()
-message(STATUS "ENABLE_FB = ${ENABLE_FB}")
+hyperionOptionsSection("LED-Device options")
+setHyperionOption(ENABLE_DEV_NETWORK "Enable the Network devices" ${DEFAULT_DEV_NETWORK})
+setHyperionOption(ENABLE_DEV_SERIAL "Enable the Serial devices" ${DEFAULT_DEV_SERIAL})
+setHyperionOption(ENABLE_DEV_SPI "Enable the SPI device" ${DEFAULT_DEV_SPI})
+setHyperionOption(ENABLE_DEV_TINKERFORGE "Enable the TINKERFORGE device" ${DEFAULT_DEV_TINKERFORGE})
+setHyperionOption(ENABLE_DEV_USB_HID "Enable the libusb and hid devices" ${DEFAULT_DEV_USB_HID})
+setHyperionOption(ENABLE_DEV_WS281XPWM "Enable the WS281x-PWM device" ${DEFAULT_DEV_WS281XPWM})
+setHyperionOption(ENABLE_DEV_FTDI "Enable the FTDI devices" ${DEFAULT_DEV_FTDI})
 
-option(ENABLE_MF "Enable the Media Foundation grabber" ${DEFAULT_MF})
-message(STATUS "ENABLE_MF = ${ENABLE_MF}")
+### Services Options
 
-option(ENABLE_OSX "Enable the OSX grabber" ${DEFAULT_OSX})
-message(STATUS "ENABLE_OSX = ${ENABLE_OSX}")
+hyperionOptionsSection("Services options")
+setHyperionOption(ENABLE_EFFECTENGINE "Enable Effect-Engine" ${DEFAULT_EFFECTENGINE})
+setHyperionOption(ENABLE_MDNS "Enable mDNS (aka Zeroconf)" ${DEFAULT_MDNS})
 
-option(ENABLE_QT "Enable the Qt grabber" ${DEFAULT_QT})
-message(STATUS "ENABLE_QT = ${ENABLE_QT}")
+### Standalone Binaries Options
 
-option(ENABLE_V4L2 "Enable the V4L2 grabber" ${DEFAULT_V4L2})
-message(STATUS "ENABLE_V4L2 = ${ENABLE_V4L2}")
+hyperionOptionsSection("Standalone binaries")
+setHyperionOption(ENABLE_REMOTE_CTL "Enable Hyperion remote control" ${DEFAULT_REMOTE_CTL})
 
-option(ENABLE_X11 "Enable the X11 grabber" ${DEFAULT_X11})
-message(STATUS "ENABLE_X11 = ${ENABLE_X11}")
+### 3rd Party Libraries Options
 
-option(ENABLE_XCB "Enable the XCB grabber" ${DEFAULT_XCB})
-message(STATUS "ENABLE_XCB = ${ENABLE_XCB}")
-
-option(ENABLE_WAYLAND "Enable the Wayland grabber (xdg-desktop-portal)" ${DEFAULT_WAYLAND})
-message(STATUS "ENABLE_WAYLAND = ${ENABLE_WAYLAND}")
-
-option(ENABLE_GAMESCOPE "Enable the Gamescope grabber (direct PipeWire, no portal)" ${DEFAULT_GAMESCOPE})
-message(STATUS "ENABLE_GAMESCOPE = ${ENABLE_GAMESCOPE}")
-
-option(ENABLE_AUDIO "Enable the AUDIO grabber" ${DEFAULT_AUDIO})
-message(STATUS "ENABLE_AUDIO = ${ENABLE_AUDIO}")
-
-removeIndent()
-
-message(STATUS "Input options:")
-addIndent(" - ")
-
-option(ENABLE_BOBLIGHT_SERVER "Enable BOBLIGHT server" ${DEFAULT_BOBLIGHT_SERVER})
-message(STATUS "ENABLE_BOBLIGHT_SERVER = ${ENABLE_BOBLIGHT_SERVER}")
-
-option(ENABLE_CEC "Enable the libcec and CEC control" ${DEFAULT_CEC})
-message(STATUS "ENABLE_CEC = ${ENABLE_CEC}")
-
-option(ENABLE_FLATBUF_SERVER "Enable Flatbuffers server" ${DEFAULT_FLATBUF_SERVER})
-message(STATUS "ENABLE_FLATBUF_SERVER = ${ENABLE_FLATBUF_SERVER}")
-
-option(ENABLE_PROTOBUF_SERVER "Enable Protocol Buffers server" ${DEFAULT_PROTOBUF_SERVER})
-message(STATUS "ENABLE_PROTOBUF_SERVER = ${ENABLE_PROTOBUF_SERVER}")
-
-removeIndent()
-
-message(STATUS "Output options:")
-addIndent(" - ")
-
-option(ENABLE_FORWARDER "Enable Hyperion forwarding" ${DEFAULT_FORWARDER})
-message(STATUS "ENABLE_FORWARDER = ${ENABLE_FORWARDER}")
-
-if(ENABLE_FORWARDER)
-	set(ENABLE_FLATBUF_CONNECT ON)
-else()
-	option(ENABLE_FLATBUF_CONNECT "Enable Flatbuffers connecting remotely" ${DEFAULT_FLATBUF_CONNECT})
-endif()
-message(STATUS "ENABLE_FLATBUF_CONNECT = ${ENABLE_FLATBUF_CONNECT}")
-
-removeIndent()
-
-message(STATUS "LED-Device options:")
-addIndent(" - ")
-
-option(ENABLE_DEV_NETWORK "Enable the Network devices" ${DEFAULT_DEV_NETWORK})
-message(STATUS "ENABLE_DEV_NETWORK = ${ENABLE_DEV_NETWORK}")
-
-option(ENABLE_DEV_SERIAL "Enable the Serial devices" ${DEFAULT_DEV_SERIAL})
-message(STATUS "ENABLE_DEV_SERIAL = ${ENABLE_DEV_SERIAL}")
-
-option(ENABLE_DEV_SPI "Enable the SPI device" ${DEFAULT_DEV_SPI})
-message(STATUS "ENABLE_DEV_SPI = ${ENABLE_DEV_SPI}")
-
-option(ENABLE_DEV_TINKERFORGE "Enable the TINKERFORGE device" ${DEFAULT_DEV_TINKERFORGE})
-message(STATUS "ENABLE_DEV_TINKERFORGE = ${ENABLE_DEV_TINKERFORGE}")
-
-option(ENABLE_DEV_USB_HID "Enable the libusb and hid devices" ${DEFAULT_DEV_USB_HID})
-message(STATUS "ENABLE_DEV_USB_HID = ${ENABLE_DEV_USB_HID}")
-
-option(ENABLE_DEV_WS281XPWM "Enable the WS281x-PWM device" ${DEFAULT_DEV_WS281XPWM})
-message(STATUS "ENABLE_DEV_WS281XPWM = ${ENABLE_DEV_WS281XPWM}")
-
-option(ENABLE_DEV_FTDI "Enable the FTDI devices" ${DEFAULT_DEV_FTDI})
-message(STATUS "ENABLE_DEV_FTDI = ${ENABLE_DEV_FTDI}")
-
-removeIndent()
-
-message(STATUS "Services options:")
-addIndent(" - ")
-
-option(ENABLE_EFFECTENGINE "Enable Effect-Engine" ${DEFAULT_EFFECTENGINE})
-message(STATUS "ENABLE_EFFECTENGINE = ${ENABLE_EFFECTENGINE}")
-
-option(ENABLE_MDNS "Enable mDNS (aka Zeroconf)" ${DEFAULT_MDNS})
-message(STATUS "ENABLE_MDNS = ${ENABLE_MDNS}")
-
-removeIndent()
-
-message(STATUS "Standalone binaries:")
-addIndent(" - ")
-
-option(ENABLE_REMOTE_CTL "Enable Hyperion remote control" ${DEFAULT_REMOTE_CTL})
-message(STATUS "ENABLE_REMOTE_CTL = ${ENABLE_REMOTE_CTL}")
-
-removeIndent()
-
-message(STATUS "3rd party libs:")
-addIndent(" - ")
+hyperionOptionsSection("3rd party libs")
 
 if(ENABLE_DEV_USB_HID OR ENABLE_DEV_FTDI)
-	option(USE_SYSTEM_LIBUSB_LIBS "Use LibUSB library from system" ${DEFAULT_USE_SYSTEM_LIBUSB_LIBS})
-    message(STATUS "USE_SYSTEM_LIBUSB_LIBS = ${USE_SYSTEM_LIBUSB_LIBS}")
+	setHyperionOption(USE_SYSTEM_LIBUSB_LIBS "Use LibUSB library from system" ${DEFAULT_USE_SYSTEM_LIBUSB_LIBS})
 endif()
 
 if(ENABLE_DEV_FTDI)
-	option(USE_SYSTEM_LIBFTDI_LIBS "Use LibFTDI library from system" ${DEFAULT_USE_SYSTEM_LIBFTDI_LIBS})
-	message(STATUS "USE_SYSTEM_LIBFTDI_LIBS = ${USE_SYSTEM_LIBFTDI_LIBS}")
+	setHyperionOption(USE_SYSTEM_LIBFTDI_LIBS "Use LibFTDI library from system" ${DEFAULT_USE_SYSTEM_LIBFTDI_LIBS})
 endif()
 
 if(ENABLE_DEV_USB_HID)
-	option(USE_SYSTEM_HIDAPI_LIBS "Use HIDAPI library from system" ${DEFAULT_USE_SYSTEM_HIDAPI_LIBS})
-    message(STATUS "USE_SYSTEM_HIDAPI_LIBS = ${USE_SYSTEM_HIDAPI_LIBS}")
+	setHyperionOption(USE_SYSTEM_HIDAPI_LIBS "Use HIDAPI library from system" ${DEFAULT_USE_SYSTEM_HIDAPI_LIBS})
 endif()
 
 if(ENABLE_FLATBUF_SERVER OR ENABLE_FLATBUF_CONNECT)
-	option(USE_SYSTEM_FLATBUFFERS_LIBS "Use FlatBuffers library from system" ${DEFAULT_USE_SYSTEM_FLATBUFFERS_LIBS})
-	message(STATUS "USE_SYSTEM_FLATBUFFERS_LIBS = ${USE_SYSTEM_FLATBUFFERS_LIBS}")
+	setHyperionOption(USE_SYSTEM_FLATBUFFERS_LIBS "Use FlatBuffers library from system" ${DEFAULT_USE_SYSTEM_FLATBUFFERS_LIBS})
 endif()
 
 if(ENABLE_PROTOBUF_SERVER)
-	option(USE_SYSTEM_PROTO_LIBS "Use Protocol Buffers library from system" ${DEFAULT_USE_SYSTEM_PROTO_LIBS})
-	message(STATUS "USE_SYSTEM_PROTO_LIBS = ${USE_SYSTEM_PROTO_LIBS}")
+	setHyperionOption(USE_SYSTEM_PROTO_LIBS "Use Protocol Buffers library from system" ${DEFAULT_USE_SYSTEM_PROTO_LIBS})
 endif()
 
-option(USE_SYSTEM_MBEDTLS_LIBS "Use mbedTLS library from system" ${DEFAULT_USE_SYSTEM_MBEDTLS_LIBS})
-message(STATUS "USE_SYSTEM_MBEDTLS_LIBS = ${USE_SYSTEM_MBEDTLS_LIBS}")
+setHyperionOption(USE_SYSTEM_MBEDTLS_LIBS "Use mbedTLS library from system" ${DEFAULT_USE_SYSTEM_MBEDTLS_LIBS})
 
 if(ENABLE_MDNS)
-	option(USE_SYSTEM_QMDNS_LIBS "Use QMdnsEngine library from system" ${DEFAULT_USE_SYSTEM_QMDNS_LIBS})
-	message(STATUS "USE_SYSTEM_QMDNS_LIBS = ${USE_SYSTEM_QMDNS_LIBS}")
+	setHyperionOption(USE_SYSTEM_QMDNS_LIBS "Use QMdnsEngine library from system" ${DEFAULT_USE_SYSTEM_QMDNS_LIBS})
 endif()
 
-removeIndent()
+### Tests Options
 
-message(STATUS "Tests:")
-addIndent(" - ")
+hyperionOptionsSection("Tests")
+setHyperionOption(ENABLE_TESTS "Compile additional test applications" ${DEFAULT_TESTS})
 
-option(ENABLE_TESTS "Compile additional test applications" ${DEFAULT_TESTS})
-message(STATUS "ENABLE_TESTS = ${ENABLE_TESTS}")
+### Advanced Features Options
 
-removeIndent()
-
-message(STATUS "Advanced features:")
-addIndent(" - ")
-
-option(ENABLE_DEPLOY_DEPENDENCIES "Deploy with dependencies" ${DEFAULT_DEPLOY_DEPENDENCIES})
-message(STATUS "ENABLE_DEPLOY_DEPENDENCIES = ${ENABLE_DEPLOY_DEPENDENCIES}")
-
-option(ENABLE_JSONCHECKS "Validate json schema files" ${DEFAULT_JSONCHECKS})
-message(STATUS "ENABLE_JSONCHECKS = ${ENABLE_JSONCHECKS}")
-
-option(ENABLE_EXPERIMENTAL "Compile experimental features" ${DEFAULT_EXPERIMENTAL})
-message(STATUS "ENABLE_EXPERIMENTAL = ${ENABLE_EXPERIMENTAL}")
-
-option(ENABLE_PROFILER "Enable profiler capabilities - NOT FOR RELEASE CODE" ${DEFAULT_PROFILER})
-message(STATUS "ENABLE_PROFILER = ${ENABLE_PROFILER}")
-
-option(ENABLE_GLOBAL_MEMORY_TRACKING "Enable global memory tracking capabilities - NOT FOR RELEASE CODE" ${DEFAULT_GLOBAL_MEMORY_TRACKING})
-message(STATUS "ENABLE_GLOBAL_MEMORY_TRACKING = ${ENABLE_GLOBAL_MEMORY_TRACKING}")
-
-option(ENABLE_TRACE_IMAGE_MEMORY "Enable Image memory tracking capabilities - NOT FOR RELEASE CODE" ${DEFAULT_TRACE_IMAGE_MEMORY})
-message(STATUS "ENABLE_TRACE_IMAGE_MEMORY = ${ENABLE_TRACE_IMAGE_MEMORY}")
-
-option(ENABLE_TRACE_IMAGE_DATA_MEMORY "Enable ImageData memory tracking capabilities - NOT FOR RELEASE CODE" ${DEFAULT_TRACE_IMAGE_DATA_MEMORY})
-message(STATUS "ENABLE_TRACE_IMAGE_DATA_MEMORY = ${ENABLE_TRACE_IMAGE_DATA_MEMORY}")
+hyperionOptionsSection("Advanced features:")
+setHyperionOption(ENABLE_DEPLOY_DEPENDENCIES "Deploy with dependencies" ${DEFAULT_DEPLOY_DEPENDENCIES})
+setHyperionOption(ENABLE_JSONCHECKS "Validate json schema files" ${DEFAULT_JSONCHECKS})
+setHyperionOption(ENABLE_EXPERIMENTAL "Compile experimental features" ${DEFAULT_EXPERIMENTAL})
+setHyperionOption(ENABLE_PROFILER "Enable profiler capabilities - NOT FOR RELEASE CODE" ${DEFAULT_PROFILER})
+setHyperionOption(ENABLE_GLOBAL_MEMORY_TRACKING "Enable global memory tracking capabilities - NOT FOR RELEASE CODE" ${DEFAULT_GLOBAL_MEMORY_TRACKING})
+setHyperionOption(ENABLE_TRACE_IMAGE_MEMORY "Enable Image memory tracking capabilities - NOT FOR RELEASE CODE" ${DEFAULT_TRACE_IMAGE_MEMORY})
+setHyperionOption(ENABLE_TRACE_IMAGE_DATA_MEMORY "Enable ImageData memory tracking capabilities - NOT FOR RELEASE CODE" ${DEFAULT_TRACE_IMAGE_DATA_MEMORY})
 
 removeIndent()
 

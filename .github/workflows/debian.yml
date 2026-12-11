@@ -34,7 +34,7 @@ jobs:
 
   debian:
     name: ${{ matrix.os.description }}
-    runs-on: ${{ matrix.os.architecture[0] == 'amd64' && 'ubuntu-24.04' || 'ubuntu-24.04-arm' }}
+    runs-on: ${{ matrix.os.architecture[0] == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     strategy:
       fail-fast: false
       matrix:
@@ -65,6 +65,16 @@ jobs:
             echo -n "+nightly$(date '+%Y%m%d')" >> .version
           fi
 
+      - name: ⚡ Restore/Cache ccache
+        id: cache
+        if: ${{ contains(fromJSON('["armv6", "armv7"]'), matrix.os.architecture[0]) }}
+        uses: ./.github/actions/restore-cache
+        with:
+          codename: ${{ inputs.codename }}
+          architecture: ${{ matrix.os.architecture[0] }}
+          build-type: ${{ inputs.event_name == 'pull_request' && 'debug' || 'release' }}
+          read-only: ${{ inputs.event_name == 'pull_request' }}
+
       - name: 👷 Build
         shell: bash
         run: |
@@ -73,19 +83,21 @@ jobs:
             -v "${{ github.workspace }}/deploy:/deploy" \
             -v "${{ github.workspace }}:/source:rw" \
             -v "/tmp/deps:/tmp/deps:rw" \
+            ${{ steps.cache.outputs.docker-args }} \
             -w "/source" \
             -e LANG="C.UTF-8" \
             -e LC_ALL="C.UTF-8" \
             ghcr.io/hyperion-project/debian:${{ env.DOCKER_TAG }} \
             /bin/bash -c "
               git config --global --add safe.directory /source &&
-              cmake --preset linux-${{ env.BUILD_TYPE }} -DUSE_PRE_BUILT_DEPS=ON -DPLATFORM=${{ matrix.os.platform }} ${{ env.CPACK_SYSTEM_PROCESSOR }} &&
+              apt-get install -y ccache &&
+              cmake --preset linux-${{ env.BUILD_TYPE }} ${{ steps.cache.outputs.cmake-args }} -DUSE_PRE_BUILT_DEPS=ON -DPLATFORM=${{ matrix.os.platform }} ${{ env.CPACK_SYSTEM_PROCESSOR }} &&
               cmake --build --preset linux-${{ env.BUILD_TYPE }} --target package &&
               cp /source/build/Hyperion-* /deploy/ 2>/dev/null"
         env:
           DOCKER_TAG: ${{ format('{0}-qt6', inputs.codename) }}
           BUILD_TYPE: ${{ inputs.event_name == 'pull_request' && 'debug' || 'release' }}
-          ENTRYPOINT: ${{ matrix.os.architecture[0] != 'amd64' && '--entrypoint /usr/bin/env' || '' }}
+          ENTRYPOINT: ${{ matrix.os.architecture[0] == 'arm64' && '--entrypoint /usr/bin/env' || '' }}
           CPACK_SYSTEM_PROCESSOR: ${{ format('-DCPACK_SYSTEM_PROCESSOR={0}', matrix.target_lookup[format('{0}', matrix.os.architecture[0])]) || '' }}
 
       - name: 🧪 Test

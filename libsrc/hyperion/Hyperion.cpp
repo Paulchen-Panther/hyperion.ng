@@ -10,9 +10,6 @@
 #include <QThread>
 #include <QVariantMap>
 
-// hyperion include
-#include <hyperion/Hyperion.h>
-
 #include <hyperion/ColorAdjustment.h>
 #include <hyperion/ImageProcessor.h>
 

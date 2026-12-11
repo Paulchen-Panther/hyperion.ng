@@ -24,7 +24,7 @@ add_library(hyperion-utils
 	${CMAKE_SOURCE_DIR}/include/utils/ColorRgba.h
 	${CMAKE_SOURCE_DIR}/libsrc/utils/ColorRgba.cpp
 	${CMAKE_SOURCE_DIR}/include/utils/ColorRgbScalar.h
-	${CMAKE_SOURCE_DIR}/libsrc/utils/ColorRgbScalar.cpp	
+	${CMAKE_SOURCE_DIR}/libsrc/utils/ColorRgbScalar.cpp
 	${CMAKE_SOURCE_DIR}/include/utils/ColorRgbw.h
 	${CMAKE_SOURCE_DIR}/libsrc/utils/ColorRgbw.cpp
 	# Image declaration
@@ -68,7 +68,7 @@ add_library(hyperion-utils
 	${CMAKE_SOURCE_DIR}/libsrc/utils/RgbToRgbw.cpp
 	${CMAKE_SOURCE_DIR}/include/utils/RgbTransform.h
 	${CMAKE_SOURCE_DIR}/libsrc/utils/RgbTransform.cpp
-	${CMAKE_SOURCE_DIR}/include/utils/KelvinToRgb.h	
+	${CMAKE_SOURCE_DIR}/include/utils/KelvinToRgb.h
 	# System info class
 	${CMAKE_SOURCE_DIR}/include/utils/SysInfo.h
 	${CMAKE_SOURCE_DIR}/libsrc/utils/SysInfo.cpp
@@ -116,5 +116,5 @@ if(UNIX AND NOT APPLE)
 endif()
 
 if(ENABLE_EFFECTENGINE)
-	target_link_libraries(hyperion-utils python)
+	target_compile_definitions(hyperion-utils PRIVATE $<$<TARGET_EXISTS:python>:HYPERION_PY_VERSION=$<TARGET_PROPERTY:python,PYTHON_VERSION_PROPERTY>>)
 endif()
