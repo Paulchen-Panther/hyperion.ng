@@ -68,7 +68,7 @@ jobs:
       - name: ⚡ Restore/Cache ccache
         id: cache
         if: ${{ contains(fromJSON('["armv6", "armv7"]'), matrix.os.architecture[0]) }}
-        uses: ./.github/actions/setup-build-cache
+        uses: ./.github/actions/restore-cache
         with:
           codename: ${{ inputs.codename }}
           architecture: ${{ matrix.os.architecture[0] }}
