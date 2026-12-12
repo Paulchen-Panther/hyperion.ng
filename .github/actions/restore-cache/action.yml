@@ -11,18 +11,11 @@ inputs:
   build-type:
     description: 'CMake build type (debug or release)'
     required: true
-  read-only:
-    description: 'Set to true for PRs so caches are only read, never written'
-    required: false
-    default: 'false'
 
 outputs:
   docker-args:
     description: 'Volume mounts and environment variables for docker run'
     value: ${{ steps.docker-params.outputs.docker_args }}
-  cmake-args:
-    description: 'CMake flags for ccache and pre-built dependencies'
-    value: ${{ steps.export-params.outputs.cmake_args }}
 
 runs:
   using: 'composite'
@@ -32,7 +25,7 @@ runs:
       run: mkdir -p "${{ github.workspace }}/.ccache"
 
     - name: ⚡ Restore ccache (Read-Only)
-      if: ${{ inputs.read-only == 'true' }}
+      if: ${{ inputs.build-type == 'debug' }}
       uses: actions/cache/restore@v6
       with:
         path: ${{ github.workspace }}/.ccache
@@ -41,7 +34,7 @@ runs:
           ccache-${{ inputs.codename }}-${{ inputs.architecture }}-${{ inputs.build-type }}-
 
     - name: ⚡ Cache ccache (Read & Write)
-      if: ${{ inputs.read-only != 'true' }}
+      if: ${{ inputs.build-type == 'release' }}
       uses: actions/cache@v6
       with:
         path: ${{ github.workspace }}/.ccache
@@ -53,7 +46,12 @@ runs:
       id: export-params
       shell: bash
       run: |
-        DOCKER_ARGS="-v '${{ github.workspace }}/.ccache:/ccache:rw' -e CCACHE_DIR='/ccache' -e CCACHE_BASEDIR='/source' -e CCACHE_COMPRESS='1' -e CCACHE_MAXSIZE='500M'"
-        CMAKE_ARGS="-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DUSE_PRE_BUILT_DEPS=ON"
-        echo "docker_args=$DOCKER_ARGS" >> "$GITHUB_OUTPUT"
-        echo "cmake_args=$CMAKE_ARGS" >> "$GITHUB_OUTPUT"
+        DOCKER_ARGS="
+          -v '${{ github.workspace }}/.ccache:/ccache:rw'
+          -e CCACHE_DIR='/ccache'
+          -e CCACHE_BASEDIR='/source'
+          -e CCACHE_COMPRESS='1'
+          -e CCACHE_MAXSIZE='500M'
+          -e CMAKE_C_COMPILER_LAUNCHER=ccache
+          -e CMAKE_CXX_COMPILER_LAUNCHER=ccache"
+        echo "docker-args=$DOCKER_ARGS" >> "$GITHUB_OUTPUT"

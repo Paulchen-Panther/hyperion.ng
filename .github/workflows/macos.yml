@@ -84,8 +84,6 @@ jobs:
 
       - name: 🧪 Test
         uses: ./.github/actions/test-package
-        with:
-          packages_dir: build
 
       - name: 📦 Upload
         if: ${{ inputs.publish || inputs.event_name == 'pull_request' }}

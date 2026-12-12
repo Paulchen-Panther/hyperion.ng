@@ -49,6 +49,15 @@
       }
     },
     {
+      "name": "linux-ci",
+      "hidden": true,
+      "inherits": [ "prebuilt-deps" ],
+      "cacheVariables": {
+        "PLATFORM": "$env{PLATFORM}",
+        "CPACK_SYSTEM_PROCESSOR": "$env{CPACK_SYSTEM_PROCESSOR}"
+      }
+    },
+    {
       "name": "hyperion-light",
       "hidden": true,
       "cacheVariables": {
@@ -242,6 +251,11 @@
       }
     },
     {
+      "name": "linux-release-ci",
+      "displayName": "GitHub Actions (release) (gcc)",
+      "inherits": [ "linux-release", "linux-ci" ]
+    },
+    {
       "name": "linux-debug",
       "displayName": "Linux (debug) (gcc)",
       "description": "Build with GCC with Debug Symbols",
@@ -251,6 +265,11 @@
         "lhs": "${hostSystemName}",
         "rhs": "Linux"
       }
+    },
+    {
+      "name": "linux-debug-ci",
+      "displayName": "GitHub Actions (debug) (gcc)",
+      "inherits": [ "linux-debug", "linux-ci" ]
     }
   ],
   "buildPresets": [
@@ -354,6 +373,12 @@
       }
     },
     {
+      "name": "linux-release-ci",
+      "inherits": [ "linux-release" ],
+      "configurePreset": "linux-release-ci",
+      "targets": "package"
+    },
+    {
       "name": "linux-debug",
       "displayName": "Linux (debug) (gcc)",
       "description": "Build with GCC with Debug Symbols",
@@ -364,7 +389,13 @@
         "lhs": "${hostSystemName}",
         "rhs": "Linux"
       }
-    }
+    },
+      {
+        "name": "linux-debug-ci",
+        "inherits": [ "linux-debug" ],
+        "configurePreset": "linux-debug-ci",
+        "targets": "package"
+      }
   ],
   "workflowPresets": [
     {
@@ -416,6 +447,32 @@
         {
           "type": "build",
           "name": "windows-relwithdebinfo-ci"
+        }
+      ]
+    },
+    {
+      "name": "linux-release-ci",
+      "steps": [
+        {
+          "type": "configure",
+          "name": "linux-release-ci"
+        },
+        {
+          "type": "build",
+          "name": "linux-release-ci"
+        }
+      ]
+    },
+    {
+      "name": "linux-debug-ci",
+      "steps": [
+        {
+          "type": "configure",
+          "name": "linux-debug-ci"
+        },
+        {
+          "type": "build",
+          "name": "linux-debug-ci"
         }
       ]
     }

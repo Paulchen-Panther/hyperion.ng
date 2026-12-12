@@ -16,7 +16,7 @@ inputs:
     required: false
   packages_dir:
     description: Directory containing the built packages
-    default: deploy
+    default: build
     required: false
   package_type:
     description: Package extension (default - deb on Linux, exe on Windows, dmg on macOS)

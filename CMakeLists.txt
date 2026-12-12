@@ -139,6 +139,7 @@ set(DEFAULT_DISPMANX                    OFF)
 set(DEFAULT_DDA                         OFF)
 set(DEFAULT_DRM                         OFF)
 set(DEFAULT_DX                          OFF)
+set(DEFAULT_FB                          OFF)
 set(DEFAULT_MF                          OFF)
 set(DEFAULT_OSX                         OFF)
 set(DEFAULT_QT                          ON)
@@ -225,7 +226,7 @@ endif()
 # Determine/Evaluate the current platform
 #=============================================================================
 
-if(NOT DEFINED PLATFORM)
+if(NOT PLATFORM)
 	set(PLATFORM)
 	DeterminePlatform(PLATFORM)
 	if(NOT PLATFORM)
