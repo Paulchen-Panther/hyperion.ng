@@ -51,7 +51,7 @@
     {
       "name": "linux-ci",
       "hidden": true,
-      "inherits": [ "prebuilt-deps" ],
+      "inherits": [ "prebuilt-deps", "ccache" ],
       "cacheVariables": {
         "PLATFORM": "$env{PLATFORM}",
         "CPACK_SYSTEM_PROCESSOR": "$env{CPACK_SYSTEM_PROCESSOR}"

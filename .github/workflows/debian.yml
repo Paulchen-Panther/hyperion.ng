@@ -79,7 +79,6 @@ jobs:
           docker run --rm --platform=${{ matrix.os.architecture[1] }} $ENTRYPOINT \
             -v "$GITHUB_WORKSPACE:/source" \
             -w "/source" \
-            ${{ steps.cache.outputs.docker-args }} \
             -e LC_ALL="C.UTF-8" \
             -e PLATFORM \
             -e CPACK_SYSTEM_PROCESSOR \

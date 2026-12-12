@@ -12,11 +12,6 @@ inputs:
     description: 'CMake build type (debug or release)'
     required: true
 
-outputs:
-  docker-args:
-    description: 'Volume mounts and environment variables for docker run'
-    value: ${{ steps.docker-params.outputs.docker_args }}
-
 runs:
   using: 'composite'
   steps:
@@ -41,17 +36,3 @@ runs:
         key: ccache-${{ inputs.codename }}-${{ inputs.architecture }}-${{ inputs.build-type }}-${{ github.sha }}
         restore-keys: |
           ccache-${{ inputs.codename }}-${{ inputs.architecture }}-${{ inputs.build-type }}-
-
-    - name: ⚙️ Export Docker & CMake arguments
-      id: export-params
-      shell: bash
-      run: |
-        DOCKER_ARGS="
-          -v '${{ github.workspace }}/.ccache:/ccache:rw'
-          -e CCACHE_DIR='/ccache'
-          -e CCACHE_BASEDIR='/source'
-          -e CCACHE_COMPRESS='1'
-          -e CCACHE_MAXSIZE='500M'
-          -e CMAKE_C_COMPILER_LAUNCHER=ccache
-          -e CMAKE_CXX_COMPILER_LAUNCHER=ccache"
-        echo "docker-args=$DOCKER_ARGS" >> "$GITHUB_OUTPUT"
