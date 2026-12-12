@@ -19,7 +19,7 @@ inputs:
 outputs:
   docker-args:
     description: 'Volume mounts and environment variables for docker run'
-    value: ${{ steps.docker-params.outputs.args }}
+    value: ${{ steps.docker-params.outputs.docker_args }}
   cmake-args:
     description: 'CMake flags for ccache and pre-built dependencies'
     value: ${{ steps.export-params.outputs.cmake_args }}
