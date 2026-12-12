@@ -75,8 +75,7 @@ jobs:
 
       - name: 👷 Build
         run: |
-          docker run --rm --platform=${{ matrix.os.architecture[1] }} \
-            --entrypoint /bin/bash \
+          docker run --rm --platform=${{ matrix.os.architecture[1] }} --entrypoint /bin/bash \
             -v "$GITHUB_WORKSPACE:/source" \
             -w "/source" \
             -e LC_ALL="C.UTF-8" \

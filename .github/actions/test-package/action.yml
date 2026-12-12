@@ -18,10 +18,6 @@ inputs:
     description: Directory containing the built packages
     default: build
     required: false
-  package_type:
-    description: Package extension (default - deb on Linux, exe on Windows, dmg on macOS)
-    default: ''
-    required: false
   timeout:
     description: Maximum time in seconds to wait for the web UI to respond
     default: '420'
@@ -39,9 +35,9 @@ runs:
           echo "codename=${{ inputs.codename }}"
           echo "platform=${{ inputs.platform }}"
           echo "PACKAGES_DIR=${{ github.workspace }}/${{ inputs.packages_dir }}"
-          case "${{ inputs.platform }}" in
-            linux/arm64*) echo "ENTRYPOINT=/usr/bin/env" ;;
-          esac
+          if [[ "${{ inputs.platform }}" == linux/arm64* ]] || { [[ "${{ inputs.platform }}" == linux/arm/v* ]] && setarch linux32 true 2>/dev/null; }; then
+            echo "ENTRYPOINT=/usr/bin/env"
+          fi
         } > "$RUNNER_TEMP/test-package.env"
 
     - name: 🧪 Start container
@@ -87,9 +83,8 @@ runs:
       run: |
         log="$RUNNER_TEMP/install.log"
         if [ "$RUNNER_OS" = "Windows" ]; then
-          ext="${{ inputs.package_type }}"; ext="${ext:-exe}"
-          pkg=$(ls "${{ inputs.packages_dir }}"/*."$ext" | head -n 1)
-          [ -n "$pkg" ] || { echo "::error::No *.$ext found in ${{ inputs.packages_dir }}"; exit 1; }
+          pkg=$(ls "${{ inputs.packages_dir }}"/*.exe | head -n 1)
+          [ -n "$pkg" ] || { echo "::error::No *.exe found in ${{ inputs.packages_dir }}"; exit 1; }
           PKG="$(cygpath -w "$pkg")" LOG="$(cygpath -w "$log")" powershell -NoProfile -Command '
             $p = Start-Process $env:PKG -Wait -PassThru -ArgumentList @(
               "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-",
@@ -97,8 +92,8 @@ runs:
             exit $p.ExitCode' \
             || { echo "::error::Installer failed"; tail -n 50 "$log" 2>/dev/null || true; exit 1; }
         else
-          ext="${{ inputs.package_type }}"; ext="${ext:-dmg}"
-          pkg=$(ls "${{ inputs.packages_dir }}"/*."$ext" | head -n 1)
+          pkg=$(ls "${{ inputs.packages_dir }}"/*.dmg | head -n 1)
+          [ -n "$pkg" ] || { echo "::error::No *.dmg found in ${{ inputs.packages_dir }}"; exit 1; }
           {
             printf 'Y\n' | hdiutil attach "$pkg" -mountpoint /Volumes/hyperion-test -nobrowse
             ls -la /Volumes/hyperion-test
