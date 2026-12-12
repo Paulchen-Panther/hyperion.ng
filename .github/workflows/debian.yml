@@ -56,6 +56,7 @@ jobs:
           fetch-depth: 0  # Ensures all tags are fetched
 
       - name: 🔧 Prepare
+        id: prepare
         shell: bash
         run: |
           tr -d '\n' < .version > temp && mv temp .version
@@ -64,29 +65,27 @@ jobs:
           elif [[ "${{ inputs.nightly }}" = true ]]; then
             echo -n "+nightly$(date '+%Y%m%d')" >> .version
           fi
+          if [[ "${{ matrix.os.architecture[0] }}" == armv* ]] && ! setarch linux32 true 2>/dev/null; then
+            echo "use_qemu=true" >> "$GITHUB_OUTPUT"
+          fi
 
-      - name: ⚡ Restore/Cache ccache
-        id: cache
-        if: ${{ contains(fromJSON('["armv6", "armv7"]'), matrix.os.architecture[0]) }}
-        uses: ./.github/actions/restore-cache
-        with:
-          codename: ${{ inputs.codename }}
-          architecture: ${{ matrix.os.architecture[0] }}
-          build-type: ${{ inputs.event_name == 'pull_request' && 'debug' || 'release' }}
+      - name: Set up QEMU
+        if: ${{ steps.prepare.outputs.use_qemu == 'true' }}
+        uses: docker/setup-qemu-action@v3
 
       - name: 👷 Build
         run: |
-          docker run --rm --platform=${{ matrix.os.architecture[1] }} $ENTRYPOINT \
+          docker run --rm --platform=${{ matrix.os.architecture[1] }} \
+            --entrypoint /bin/bash \
             -v "$GITHUB_WORKSPACE:/source" \
             -w "/source" \
             -e LC_ALL="C.UTF-8" \
             -e PLATFORM \
             -e CPACK_SYSTEM_PROCESSOR \
             ghcr.io/hyperion-project/debian:${{ inputs.codename }}-qt6 \
-            /bin/bash -ec "apt-get install -y ccache && cmake --workflow --preset $PRESET"
+            -ec "cmake --workflow --preset $PRESET"
         env:
           PRESET: linux-${{ inputs.event_name == 'pull_request' && 'debug' || 'release' }}-ci
-          ENTRYPOINT: ${{ matrix.os.architecture[0] == 'arm64' && '--entrypoint /usr/bin/env' || '' }}
           PLATFORM: ${{ matrix.os.platform }}
           CPACK_SYSTEM_PROCESSOR: ${{ matrix.target_lookup[matrix.os.architecture[0]] }}
 
