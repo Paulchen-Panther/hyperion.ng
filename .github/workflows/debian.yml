@@ -73,8 +73,8 @@ jobs:
           codename: ${{ inputs.codename }}
           architecture: ${{ matrix.os.architecture[0] }}
           build-type: ${{ inputs.event_name == 'pull_request' && 'debug' || 'release' }}
-          read-only: true
-          # read-only: ${{ inputs.event_name == 'pull_request' }}
+          # read-only: true
+          read-only: ${{ inputs.event_name == 'pull_request' }}
 
       - name: 👷 Build
         shell: bash
