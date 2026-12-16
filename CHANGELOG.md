@@ -26,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Windows DDA Grabber: Support "All Displays" grabbing (#1989)
 - Support for the addressable RGB headers of motherboards with a USB lighting controller, device type `usbrgb` (per-LED mode, the controller is detected automatically): **MSI** Mystic Light, **ASUS** Aura USB, **Gigabyte** RGB Fusion 2 USB and **ASRock** Polychrome USB (#2108) - _Thanks to @dnehring7_
 - LED Layout: Classic layout can leave LEDs at the start and end of the strip unmapped, so the frame starts at its physical position - _Thanks to @dnehring7_
+- CMake build summary: Show versions of LibDRM, ALSA, libCEC, XCB, PipeWire, libudev and the Qt modules in use
 ---
 
 ### 🔧 Changed
