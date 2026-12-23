@@ -1,0 +1,157 @@
+check_cmake v0.6.0 - github.com/marzer/check-cmake
+root: /Volumes/Extern/GitHub/hyperion.ng-maintenance-PP
+
+error: /Volumes/Extern/GitHub/hyperion.ng-maintenance-PP/CMakeLists.txt:43:5: language standard level should be set on a per-target basis using target_compile_features()
+  Context:
+    43 | set(CMAKE_CXX_STANDARD 17)
+  Replace with:
+    target_compile_features(): https://cmake.org/cmake/help/latest/command/target_compile_features.html
+  More information:
+    CMAKE_CXX_KNOWN_FEATURES: https://cmake.org/cmake/help/latest/prop_gbl/CMAKE_CXX_KNOWN_FEATURES.html
+    CMAKE_C_KNOWN_FEATURES: https://cmake.org/cmake/help/latest/prop_gbl/CMAKE_C_KNOWN_FEATURES.html
+
+error: /Volumes/Extern/GitHub/hyperion.ng-maintenance-PP/CMakeLists.txt:48:2: compiler options should be set on a per-target basis using target_compile_options()
+  Context:
+    48 |     add_compile_options(-Wno-psabi)
+  Replace with:
+    target_compile_options(): https://cmake.org/cmake/help/latest/command/target_compile_options.html
+  More information:
+    Effective Modern CMake: https://gist.github.com/mbinna/c61dbb39bca0e4fb7d1f73b0d66a4fd1
+
+error: /Volumes/Extern/GitHub/hyperion.ng-maintenance-PP/CMakeLists.txt:59:2: compiler defines should be set on a per-target basis using target_compile_definitions()
+  Context:
+    59 |     add_compile_definitions(_CRT_SECURE_NO_WARNINGS)
+  Replace with:
+    target_compile_definitions(): https://cmake.org/cmake/help/latest/command/target_compile_definitions.html
+  More information:
+    Effective Modern CMake: https://gist.github.com/mbinna/c61dbb39bca0e4fb7d1f73b0d66a4fd1
+
+error: /Volumes/Extern/GitHub/hyperion.ng-maintenance-PP/CMakeLists.txt:105:1: include paths should be set on a per-target basis using target_include_directories()
+  Context:
+    105 | include_directories(SYSTEM ${CMAKE_SOURCE_DIR}/dependencies/include)
+  Replace with:
+    target_include_directories(): https://cmake.org/cmake/help/latest/command/target_include_directories.html
+  More information:
+    Effective Modern CMake: https://gist.github.com/mbinna/c61dbb39bca0e4fb7d1f73b0d66a4fd1
+
+error: /Volumes/Extern/GitHub/hyperion.ng-maintenance-PP/CMakeLists.txt:107:1: include paths should be set on a per-target basis using target_include_directories()
+  Context:
+    107 | include_directories(${CMAKE_SOURCE_DIR}/include)
+  Replace with:
+    target_include_directories(): https://cmake.org/cmake/help/latest/command/target_include_directories.html
+  More information:
+    Effective Modern CMake: https://gist.github.com/mbinna/c61dbb39bca0e4fb7d1f73b0d66a4fd1
+
+error: /Volumes/Extern/GitHub/hyperion.ng-maintenance-PP/CMakeLists.txt:126:1: compiler defines should be set on a per-target basis using target_compile_definitions()
+  Context:
+    126 | add_compile_definitions(BUILD_TIMESTAMP="${BUILD_TIMESTAMP}")
+  Replace with:
+    target_compile_definitions(): https://cmake.org/cmake/help/latest/command/target_compile_definitions.html
+  More information:
+    Effective Modern CMake: https://gist.github.com/mbinna/c61dbb39bca0e4fb7d1f73b0d66a4fd1
+
+error: /Volumes/Extern/GitHub/hyperion.ng-maintenance-PP/CMakeLists.txt:484:1: include paths should be set on a per-target basis using target_include_directories()
+  Context:
+    484 | include_directories(${PROJECT_BINARY_DIR})
+  Replace with:
+    target_include_directories(): https://cmake.org/cmake/help/latest/command/target_include_directories.html
+  More information:
+    Effective Modern CMake: https://gist.github.com/mbinna/c61dbb39bca0e4fb7d1f73b0d66a4fd1
+
+error: /Volumes/Extern/GitHub/hyperion.ng-maintenance-PP/CMakeLists.txt:632:1: compiler defines should be set on a per-target basis using target_compile_definitions()
+  Context:
+    632 | add_compile_definitions($<$<CONFIG:Release>:QT_NO_DEBUG_OUTPUT>)
+  Replace with:
+    target_compile_definitions(): https://cmake.org/cmake/help/latest/command/target_compile_definitions.html
+  More information:
+    Effective Modern CMake: https://gist.github.com/mbinna/c61dbb39bca0e4fb7d1f73b0d66a4fd1
+
+error: /Volumes/Extern/GitHub/hyperion.ng-maintenance-PP/cmake/Toolchain-imx6.cmake:39:1: linker paths should be inherited from library targets using target_link_libraries()
+  Context:
+    39 | link_directories(${CUBIXROOT}/lib/arm-linux-gnueabihf)
+  Replace with:
+    target_link_libraries(): https://cmake.org/cmake/help/latest/command/target_link_libraries.html
+  More information:
+    Effective Modern CMake: https://gist.github.com/mbinna/c61dbb39bca0e4fb7d1f73b0d66a4fd1
+
+error: /Volumes/Extern/GitHub/hyperion.ng-maintenance-PP/cmake/Toolchain-rpi.cmake:40:1: linker paths should be inherited from library targets using target_link_libraries()
+  Context:
+    40 | link_directories(${PIROOT}/lib/arm-linux-gnueabihf)
+  Replace with:
+    target_link_libraries(): https://cmake.org/cmake/help/latest/command/target_link_libraries.html
+  More information:
+    Effective Modern CMake: https://gist.github.com/mbinna/c61dbb39bca0e4fb7d1f73b0d66a4fd1
+
+error: /Volumes/Extern/GitHub/hyperion.ng-maintenance-PP/cmake/Toolchain-x32.cmake:16:5: compiler options should be set on a per-target basis using target_compile_options()
+  Context:
+    16 | set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -m32" CACHE STRING "c++ flags")
+  Replace with:
+    target_compile_options(): https://cmake.org/cmake/help/latest/command/target_compile_options.html
+  More information:
+    Effective Modern CMake: https://gist.github.com/mbinna/c61dbb39bca0e4fb7d1f73b0d66a4fd1
+
+error: /Volumes/Extern/GitHub/hyperion.ng-maintenance-PP/cmake/Toolchain-x32.cmake:17:5: compiler options should be set on a per-target basis using target_compile_options()
+  Context:
+    17 | set(CMAKE_C_FLAGS   "${CMAKE_C_FLAGS} -m32" CACHE STRING "c flags")
+  Replace with:
+    target_compile_options(): https://cmake.org/cmake/help/latest/command/target_compile_options.html
+  More information:
+    Effective Modern CMake: https://gist.github.com/mbinna/c61dbb39bca0e4fb7d1f73b0d66a4fd1
+
+error: /Volumes/Extern/GitHub/hyperion.ng-maintenance-PP/dependencies/CMakeLists.txt:266:8: compiler options should be set on a per-target basis using target_compile_options()
+  Context:
+    266 |             set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS_HIDAPI}")
+  Replace with:
+    target_compile_options(): https://cmake.org/cmake/help/latest/command/target_compile_options.html
+  More information:
+    Effective Modern CMake: https://gist.github.com/mbinna/c61dbb39bca0e4fb7d1f73b0d66a4fd1
+
+error: /Volumes/Extern/GitHub/hyperion.ng-maintenance-PP/dependencies/CMakeLists.txt:267:8: compiler options should be set on a per-target basis using target_compile_options()
+  Context:
+    267 |             set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS_HIDAPI}")
+  Replace with:
+    target_compile_options(): https://cmake.org/cmake/help/latest/command/target_compile_options.html
+  More information:
+    Effective Modern CMake: https://gist.github.com/mbinna/c61dbb39bca0e4fb7d1f73b0d66a4fd1
+
+error: /Volumes/Extern/GitHub/hyperion.ng-maintenance-PP/dependencies/CMakeLists.txt:274:7: compiler options should be set on a per-target basis using target_compile_options()
+  Context:
+    274 |         set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS_SAVE}")
+  Replace with:
+    target_compile_options(): https://cmake.org/cmake/help/latest/command/target_compile_options.html
+  More information:
+    Effective Modern CMake: https://gist.github.com/mbinna/c61dbb39bca0e4fb7d1f73b0d66a4fd1
+
+error: /Volumes/Extern/GitHub/hyperion.ng-maintenance-PP/dependencies/CMakeLists.txt:275:7: compiler options should be set on a per-target basis using target_compile_options()
+  Context:
+    275 |         set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS_SAVE}")
+  Replace with:
+    target_compile_options(): https://cmake.org/cmake/help/latest/command/target_compile_options.html
+  More information:
+    Effective Modern CMake: https://gist.github.com/mbinna/c61dbb39bca0e4fb7d1f73b0d66a4fd1
+
+error: /Volumes/Extern/GitHub/hyperion.ng-maintenance-PP/test/CMakeLists.txt:2:1: include paths should be set on a per-target basis using target_include_directories()
+  Context:
+     2 | include_directories(../libsrc)
+  Replace with:
+    target_include_directories(): https://cmake.org/cmake/help/latest/command/target_include_directories.html
+  More information:
+    Effective Modern CMake: https://gist.github.com/mbinna/c61dbb39bca0e4fb7d1f73b0d66a4fd1
+
+error: /Volumes/Extern/GitHub/hyperion.ng-maintenance-PP/test/dispmanx2png/CMakeLists.txt:8:2: include paths should be set on a per-target basis using target_include_directories()
+  Context:
+     8 |     include_directories(${BCM_INCLUDE_DIRS})
+  Replace with:
+    target_include_directories(): https://cmake.org/cmake/help/latest/command/target_include_directories.html
+  More information:
+    Effective Modern CMake: https://gist.github.com/mbinna/c61dbb39bca0e4fb7d1f73b0d66a4fd1
+
+error: /Volumes/Extern/GitHub/hyperion.ng-maintenance-PP/test/dispmanx2png/CMakeLists.txt:10:2: linker paths should be inherited from library targets using target_link_libraries()
+  Context:
+    10 |     link_directories(${CMAKE_FIND_ROOT_PATH}/lib/arm-linux-gnueabihf)
+  Replace with:
+    target_link_libraries(): https://cmake.org/cmake/help/latest/command/target_link_libraries.html
+  More information:
+    Effective Modern CMake: https://gist.github.com/mbinna/c61dbb39bca0e4fb7d1f73b0d66a4fd1
+
+found 19 errors in 77 files.

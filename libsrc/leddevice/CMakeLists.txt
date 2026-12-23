@@ -11,17 +11,6 @@ if(ENABLE_DEV_SERIAL)
 	find_package(Qt${QT_VERSION_MAJOR} COMPONENTS SerialPort REQUIRED)
 endif()
 
-include_directories(
-	dev_hid
-	dev_net
-	dev_other
-	dev_serial
-	dev_spi
-	dev_rpi_pwm
-	dev_tinker
-	dev_ftdi
-)
-
 file(GLOB Leddevice_SOURCES
 	"${CURRENT_HEADER_DIR}/*.h"
 	"${CURRENT_SOURCE_DIR}/*.h"
@@ -85,16 +74,28 @@ foreach(f ${Leddevice_SOURCES})
 	# message (STATUS "Add led device: ${f}")
 	if("${f}" MATCHES "dev_.*/Led.evice.+h$")
 		GET_FILENAME_COMPONENT(fname ${f} NAME)
-		file (APPEND "${CMAKE_BINARY_DIR}/LedDevice_headers.h" "#include \"${fname}\"\n")
+		file(APPEND "${CMAKE_BINARY_DIR}/LedDevice_headers.h" "#include \"${fname}\"\n")
 		string(SUBSTRING ${fname} 9 -1 dname)
 		string(REPLACE ".h" "" dname "${dname}")
-		file (APPEND "${CMAKE_BINARY_DIR}/LedDevice_register.cpp" "REGISTER(${dname});\n")
+		file(APPEND "${CMAKE_BINARY_DIR}/LedDevice_register.cpp" "REGISTER(${dname});\n")
 	endif()
 endforeach()
 
-add_library(leddevice
+add_library(leddevice STATIC
 	${CMAKE_BINARY_DIR}/LedDevice_headers.h
 	${Leddevice_SOURCES}
+)
+
+target_include_directories(leddevice
+	PRIVATE
+		dev_hid
+		dev_net
+		dev_other
+		dev_serial
+		dev_spi
+		dev_rpi_pwm
+		dev_tinker
+		dev_ftdi
 )
 
 target_link_libraries(leddevice

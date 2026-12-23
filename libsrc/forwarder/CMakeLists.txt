@@ -1,4 +1,4 @@
-add_library(forwarder
+add_library(forwarder STATIC
 	${CMAKE_SOURCE_DIR}/include/forwarder/MessageForwarder.h
 	${CMAKE_SOURCE_DIR}/libsrc/forwarder/MessageForwarder.cpp
 )

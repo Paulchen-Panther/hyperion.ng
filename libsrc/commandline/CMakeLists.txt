@@ -1,4 +1,4 @@
-add_library(commandline
+add_library(commandline STATIC
 	${CMAKE_SOURCE_DIR}/include/commandline/BooleanOption.h
 	${CMAKE_SOURCE_DIR}/include/commandline/ColorOption.h
 	${CMAKE_SOURCE_DIR}/include/commandline/ColorsOption.h

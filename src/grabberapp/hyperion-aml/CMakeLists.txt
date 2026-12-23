@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.10.0)
-project(hyperion-aml)
+project(hyperion-aml VERSION ${PROJECT_VERSION})
 
 add_executable(${PROJECT_NAME}
 	AmlogicWrapper.h

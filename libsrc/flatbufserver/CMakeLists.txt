@@ -6,7 +6,7 @@ compile_flatbuffer_schema(Compiled_FBS
 
 # split flatbufconnect from flatbufserver as flatbufserver relates to HyperionDaemon
 if(ENABLE_FLATBUF_CONNECT)
-	add_library(flatbufconnect
+	add_library(flatbufconnect STATIC
 		${CMAKE_SOURCE_DIR}/include/flatbufserver/FlatBufferConnection.h
 		${CMAKE_SOURCE_DIR}/libsrc/flatbufserver/FlatBufferConnection.cpp
 		${Compiled_FBS}
@@ -22,7 +22,7 @@ if(ENABLE_FLATBUF_CONNECT)
 endif()
 
 if(ENABLE_FLATBUF_SERVER)
-	add_library(flatbufserver
+	add_library(flatbufserver STATIC
 		${CMAKE_SOURCE_DIR}/include/flatbufserver/FlatBufferServer.h
 		${CMAKE_SOURCE_DIR}/libsrc/flatbufserver/FlatBufferServer.cpp
 		${CMAKE_SOURCE_DIR}/libsrc/flatbufserver/FlatBufferClient.h

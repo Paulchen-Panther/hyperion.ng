@@ -1,4 +1,4 @@
-add_library(jsonserver
+add_library(jsonserver STATIC
 	${CMAKE_SOURCE_DIR}/include/jsonserver/JsonServer.h
 	${CMAKE_SOURCE_DIR}/libsrc/jsonserver/JsonServer.cpp
 	${CMAKE_SOURCE_DIR}/libsrc/jsonserver/JsonClientConnection.h

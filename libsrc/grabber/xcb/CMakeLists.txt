@@ -1,6 +1,6 @@
 find_package(XCB COMPONENTS SHM IMAGE RENDER RANDR REQUIRED)
 
-add_library(xcb-grabber
+add_library(xcb-grabber STATIC
 	${CMAKE_SOURCE_DIR}/include/grabber/xcb/XcbGrabber.h
 	${CMAKE_SOURCE_DIR}/include/grabber/xcb/XcbWrapper.h
 	${CMAKE_SOURCE_DIR}/libsrc/grabber/xcb/XcbCommandExecutor.h

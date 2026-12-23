@@ -1,4 +1,4 @@
-add_library(events
+add_library(events STATIC
 	${CMAKE_SOURCE_DIR}/include/events/EventEnum.h
 	${CMAKE_SOURCE_DIR}/include/events/EventHandler.h
 	${CMAKE_SOURCE_DIR}/include/events/OsEventHandler.h

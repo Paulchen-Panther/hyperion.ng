@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.10.0)
-project(hyperion-qt)
+project(hyperion-qt VERSION ${PROJECT_VERSION})
 
 add_executable(${PROJECT_NAME}
 	QtWrapper.h

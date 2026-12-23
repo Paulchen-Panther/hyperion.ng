@@ -1,4 +1,4 @@
-add_library(ssdp
+add_library(ssdp STATIC
 	${CMAKE_SOURCE_DIR}/include/ssdp/SSDPDiscover.h
 	${CMAKE_SOURCE_DIR}/include/ssdp/SSDPHandler.h
 	${CMAKE_SOURCE_DIR}/include/ssdp/SSDPServer.h

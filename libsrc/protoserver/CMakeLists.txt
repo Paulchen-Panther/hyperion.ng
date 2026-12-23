@@ -2,7 +2,7 @@
 protobuf_generate_cpp(PROTO_SRCS PROTO_HDRS ${CMAKE_CURRENT_SOURCE_DIR}/message.proto)
 
 # split protoclient from protoserver as protoserver relates to HyperionDaemon and standalone capture binarys can't link to it
-add_library(protoclient
+add_library(protoclient STATIC
 	${CMAKE_CURRENT_SOURCE_DIR}/ProtoClientConnection.h
 	${CMAKE_CURRENT_SOURCE_DIR}/ProtoClientConnection.cpp
 	${PROTO_SRCS}
@@ -18,7 +18,7 @@ target_link_libraries(protoclient
 
 target_include_directories(protoclient PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 
-add_library(protoserver
+add_library(protoserver STATIC
 	${CMAKE_SOURCE_DIR}/include/protoserver/ProtoServer.h
 	${CMAKE_CURRENT_SOURCE_DIR}/ProtoServer.cpp
 )

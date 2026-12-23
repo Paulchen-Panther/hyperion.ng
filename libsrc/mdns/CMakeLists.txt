@@ -1,4 +1,4 @@
-add_library(mdns
+add_library(mdns STATIC
 	${CMAKE_SOURCE_DIR}/include/mdns/MdnsServiceRegister.h
 	${CMAKE_SOURCE_DIR}/include/mdns/MdnsNetUtils.h
 	${CMAKE_SOURCE_DIR}/include/mdns/MdnsBrowser.h

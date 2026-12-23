@@ -2,7 +2,7 @@ if(ENABLE_PROFILER)
 	set(PROFILER ${CURRENT_HEADER_DIR}/Profiler.h ${CURRENT_SOURCE_DIR}/Profiler.cpp)
 endif()
 
-add_library(hyperion-utils
+add_library(hyperion-utils STATIC
 	# Global defines/signal sharing
 	${CMAKE_SOURCE_DIR}/include/utils/global_defines.h
 	${CMAKE_SOURCE_DIR}/include/utils/Packed.h

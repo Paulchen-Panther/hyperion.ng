@@ -1,4 +1,4 @@
-add_library(hyperion-api
+add_library(hyperion-api STATIC
 	${CMAKE_SOURCE_DIR}/include/api/apiStructs.h
 	${CMAKE_SOURCE_DIR}/include/api/API.h
 	${CMAKE_SOURCE_DIR}/include/api/JsonAPI.h
@@ -14,14 +14,14 @@ add_library(hyperion-api
 )
 
 if(ENABLE_DX)
-	include_directories(${DIRECTX9_INCLUDE_DIRS})
+	target_include_directories(hyperion-api PRIVATE ${DIRECTX9_INCLUDE_DIRS})
 	target_link_libraries(hyperion-api PRIVATE ${DIRECTX9_LIBRARIES})
-endif(ENABLE_DX)
+endif()
 
 if(ENABLE_DRM)
-	include_directories(${LIBDRM_INCLUDE_DIRS})
+	target_include_directories(hyperion-api PRIVATE ${LIBDRM_INCLUDE_DIRS})
 	target_link_libraries(hyperion-api PRIVATE drm-grabber)
-endif(ENABLE_DRM)
+endif()
 
 if(ENABLE_MDNS)
 	target_link_libraries(hyperion-api PRIVATE mdns)

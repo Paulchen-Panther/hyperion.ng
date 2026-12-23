@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.10.0)
-project(hyperion-remote)
+project(hyperion-remote VERSION ${PROJECT_VERSION})
 
 add_executable(${PROJECT_NAME}
 	JsonConnection.h
@@ -11,6 +11,7 @@ add_executable(${PROJECT_NAME}
 target_link_libraries(${PROJECT_NAME}
 	PRIVATE
 		commandline
+		hyperion-utils
 		Qt${QT_VERSION_MAJOR}::Widgets
 )
 
@@ -19,11 +20,6 @@ if(ENABLE_MDNS)
 else()
 	target_link_libraries(${PROJECT_NAME} PRIVATE ssdp)
 endif()
-
-target_link_libraries(${PROJECT_NAME}
-	PRIVATE
-		hyperion-utils
-)
 
 if(ENABLE_EFFECTENGINE)
 	target_link_libraries(${PROJECT_NAME} PRIVATE effectengine)

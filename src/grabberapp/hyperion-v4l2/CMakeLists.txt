@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.10.0)
-project(hyperion-v4l2)
+project(hyperion-v4l2 VERSION ${PROJECT_VERSION})
 
 add_executable(${PROJECT_NAME}
 	ScreenshotHandler.h

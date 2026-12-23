@@ -1,4 +1,4 @@
-add_library(python
+add_library(python STATIC
 	${CMAKE_SOURCE_DIR}/include/python/PythonInit.h
 	${CMAKE_SOURCE_DIR}/include/python/PythonProgram.h
 	${CMAKE_SOURCE_DIR}/include/python/PythonUtils.h

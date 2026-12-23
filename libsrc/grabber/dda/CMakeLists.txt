@@ -1,4 +1,4 @@
-add_library(dda-grabber
+add_library(dda-grabber STATIC
 	${CMAKE_SOURCE_DIR}/include/grabber/dda/DDAGrabber.h
 	${CMAKE_SOURCE_DIR}/include/grabber/dda/DDAWrapper.h
 	${CMAKE_SOURCE_DIR}/libsrc/grabber/dda/DDAGrabber.cpp

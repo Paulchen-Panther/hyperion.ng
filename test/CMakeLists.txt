@@ -3,7 +3,7 @@ include_directories(../libsrc)
 
 find_package(Qt${QT_VERSION_MAJOR} COMPONENTS Widgets REQUIRED)
 
-macro (link_to_hyperion TARGET)
+macro(link_to_hyperion TARGET)
 	target_link_libraries(${TARGET}
 		PRIVATE
 			blackborder
@@ -43,7 +43,7 @@ add_executable(test_leddevice_lifecycle TestLedDeviceLifecycle.cpp)
 link_to_hyperion(test_leddevice_lifecycle)
 
 add_executable(test_threadutils TestThreadUtils.cpp)
-target_link_libraries(test_threadutils Qt${QT_VERSION_MAJOR}::Core)
+target_link_libraries(test_threadutils PRIVATE Qt${QT_VERSION_MAJOR}::Core)
 
 add_executable(test_websocket_lifecycle TestWebSocketLifecycle.cpp)
 target_link_libraries(test_websocket_lifecycle PRIVATE webserver)
@@ -52,7 +52,7 @@ add_executable(test_blackborderdetector TestBlackBorderDetector.cpp)
 link_to_hyperion(test_blackborderdetector)
 
 add_executable(test_qregexp TestQRegExp.cpp)
-target_link_libraries(test_qregexp Qt${QT_VERSION_MAJOR}::Widgets)
+target_link_libraries(test_qregexp PRIVATE Qt${QT_VERSION_MAJOR}::Widgets)
 
 add_executable(test_qtscreenshot TestQtScreenshot.cpp)
 target_link_libraries(test_qtscreenshot PRIVATE Qt${QT_VERSION_MAJOR}::Widgets hyperion-utils)

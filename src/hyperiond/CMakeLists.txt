@@ -1,4 +1,5 @@
-project(hyperiond)
+cmake_minimum_required(VERSION 3.10.0)
+project(hyperiond VERSION ${PROJECT_VERSION})
 
 #####################################
 ############ Preparation ############
@@ -161,7 +162,7 @@ if(CMAKE_SYSTEM_NAME MATCHES "Linux")
 	  set(ICONS_FROM "${CMAKE_SOURCE_DIR}/resources/icons/hyperion-${size}px.png")
 	  set(ICONS_TO "share/hyperion/icons/${size}x${size}/apps/")
 	  install(FILES ${ICONS_FROM} DESTINATION ${ICONS_TO} RENAME "hyperion.png" COMPONENT "Hyperion")
-	endforeach(size)
+	endforeach()
 
 	# install desktop/appstream file
 	install(FILES ${CMAKE_SOURCE_DIR}/cmake/linux/desktop/hyperion.metainfo.xml DESTINATION "share/hyperion/desktop" COMPONENT "Hyperion")

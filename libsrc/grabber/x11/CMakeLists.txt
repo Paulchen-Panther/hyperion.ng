@@ -1,6 +1,6 @@
 find_package(X11 REQUIRED)
 
-add_library(x11-grabber
+add_library(x11-grabber STATIC
 	${CMAKE_SOURCE_DIR}/include/grabber/x11/X11Grabber.h
 	${CMAKE_SOURCE_DIR}/include/grabber/x11/X11Wrapper.h
 	${CMAKE_SOURCE_DIR}/libsrc/grabber/x11/X11Grabber.cpp

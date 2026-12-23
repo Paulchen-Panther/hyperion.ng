@@ -10,7 +10,7 @@ endforeach()
 
 configure_file(${CMAKE_SOURCE_DIR}/libsrc/webserver/WebConfig.qrc.in ${CMAKE_BINARY_DIR}/WebConfig.qrc)
 
-add_library(webserver
+add_library(webserver STATIC
 	${CMAKE_SOURCE_DIR}/include/webserver/WebServer.h
 	${CMAKE_SOURCE_DIR}/libsrc/webserver/WebServer.cpp
 	${CMAKE_SOURCE_DIR}/libsrc/webserver/CgiHandler.h

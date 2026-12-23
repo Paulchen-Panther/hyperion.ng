@@ -1,9 +1,5 @@
 cmake_minimum_required(VERSION 3.10.0)
-project(hyperion-x11)
-
-if(CMAKE_SYSTEM MATCHES "Darwin")
-	include_directories("/opt/X11/include")
-endif()
+project(hyperion-x11 VERSION ${PROJECT_VERSION})
 
 add_executable(${PROJECT_NAME}
 	X11Wrapper.h

@@ -1,4 +1,4 @@
-add_library(amlogic-grabber
+add_library(amlogic-grabber STATIC
 	${CMAKE_SOURCE_DIR}/include/grabber/amlogic/AmlogicGrabber.h
 	${CMAKE_SOURCE_DIR}/include/grabber/amlogic/AmlogicWrapper.h
 	${CMAKE_SOURCE_DIR}/libsrc/grabber/amlogic/AmlogicGrabber.cpp
