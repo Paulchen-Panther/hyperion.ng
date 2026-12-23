@@ -37,10 +37,12 @@ if(ENABLE_WAYLAND)
 	)
 
 	target_link_libraries(wayland-grabber
-		grabber-base
-		pipewire-frame-source
-		Qt${QT_VERSION_MAJOR}::DBus
-		PkgConfig::PIPEWIRE
+		PUBLIC
+			grabber-base
+		PRIVATE
+			pipewire-frame-source
+			Qt${QT_VERSION_MAJOR}::DBus
+			PkgConfig::PIPEWIRE
 	)
 endif(ENABLE_WAYLAND)
 
@@ -56,8 +58,10 @@ if(ENABLE_GAMESCOPE)
 	)
 
 	target_link_libraries(gamescope-grabber
-		grabber-base
-		pipewire-frame-source
-		PkgConfig::PIPEWIRE
+		PUBLIC
+			grabber-base
+		PRIVATE
+			pipewire-frame-source
+			PkgConfig::PIPEWIRE
 	)
 endif(ENABLE_GAMESCOPE)

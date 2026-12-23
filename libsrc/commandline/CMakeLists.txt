@@ -24,6 +24,7 @@ add_library(commandline
 )
 
 target_link_libraries(commandline
-	hyperion-utils
-	Qt${QT_VERSION_MAJOR}::Gui
+	PUBLIC
+		hyperion-utils
+		Qt${QT_VERSION_MAJOR}::Gui
 )

@@ -19,8 +19,10 @@ add_library(dispmanx-grabber
 add_definitions(-DBCM_LIBRARY="${BCM_LIBRARY}")
 
 target_link_libraries(dispmanx-grabber
-	grabber-base
-	${CMAKE_DL_LIBS}
+	PUBLIC
+		grabber-base
+	PRIVATE
+		${CMAKE_DL_LIBS}
 )
 
 target_include_directories(dispmanx-grabber PUBLIC

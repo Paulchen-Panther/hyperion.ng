@@ -29,8 +29,9 @@ elseif(CMAKE_SYSTEM_NAME MATCHES "Linux")
 endif()
 
 target_link_libraries(audio-grabber
-	grabber-base
-	${AUDIO_LIBS}
+	PUBLIC
+		grabber-base
+		${AUDIO_LIBS}
 )
 
 if(CMAKE_SYSTEM_NAME MATCHES "Linux")

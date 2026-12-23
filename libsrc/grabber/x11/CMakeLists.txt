@@ -8,10 +8,11 @@ add_library(x11-grabber
 )
 
 target_link_libraries(x11-grabber
-	grabber-base
-	${X11_LIBRARIES}
-	${X11_Xrandr_LIB}
-	${X11_Xrender_LIB}
+	PUBLIC
+		grabber-base
+		${X11_LIBRARIES}
+		${X11_Xrandr_LIB}
+		${X11_Xrender_LIB}
 )
 
 if(CMAKE_SYSTEM_NAME MATCHES "Darwin")

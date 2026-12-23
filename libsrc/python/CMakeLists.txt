@@ -32,10 +32,12 @@ set_target_properties(python PROPERTIES
 )
 
 target_link_libraries(python
-	effectengine
-	hyperion-utils
-	${Python3_LIBRARIES}
-	${PYTHON_LIBRARIES}
+	PUBLIC
+		hyperion-utils
+		${Python3_LIBRARIES}
+		${PYTHON_LIBRARIES}
+	PRIVATE
+		effectengine
 )
 
 target_include_directories(python PUBLIC

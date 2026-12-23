@@ -10,8 +10,9 @@ add_library(xcb-grabber
 )
 
 target_link_libraries(xcb-grabber
-	grabber-base
-	${XCB_LIBRARIES}
+	PUBLIC
+		grabber-base
+		${XCB_LIBRARIES}
 )
 
 target_include_directories(xcb-grabber PUBLIC

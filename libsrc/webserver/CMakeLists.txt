@@ -35,14 +35,15 @@ add_library(webserver
  )
 
 target_link_libraries(webserver
-	Qt${QT_VERSION_MAJOR}::WebSockets
-	hyperion
-	hyperion-utils
-	hyperion-api
+	PUBLIC
+		Qt${QT_VERSION_MAJOR}::WebSockets
+		hyperion
+		hyperion-utils
+		hyperion-api
 )
 
 if(ENABLE_MDNS)
-	target_link_libraries(webserver mdns)
+	target_link_libraries(webserver PRIVATE mdns)
 endif()
 
 if(NOT CMAKE_VERSION VERSION_LESS "3.15")

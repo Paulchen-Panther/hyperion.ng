@@ -67,29 +67,30 @@ add_library(hyperion
 )
 
 target_link_libraries(hyperion
-	hyperion-interface
-	priority-muxer
-	blackborder
-	grabber-base
-	events
-	hyperion-utils
-	leddevice
-	database
-	grabber-base
+	PUBLIC
+		hyperion-interface
+		priority-muxer
+		blackborder
+		grabber-base
+		events
+		hyperion-utils
+		leddevice
+		database
+		grabber-base
 )
 
 if(ENABLE_BOBLIGHT_SERVER)
-	target_link_libraries(hyperion boblightserver)
+	target_link_libraries(hyperion PUBLIC boblightserver)
 endif()
 
 if(ENABLE_EFFECTENGINE)
-	target_link_libraries(hyperion effectengine)
+	target_link_libraries(hyperion PUBLIC effectengine)
 endif()
 
 if(ENABLE_FLATBUF_SERVER)
-	target_link_libraries(hyperion flatbufserver)
+	target_link_libraries(hyperion PRIVATE flatbufserver)
 endif()
 
 if(ENABLE_FORWARDER)
-	target_link_libraries(hyperion forwarder)
+	target_link_libraries(hyperion PRIVATE forwarder)
 endif()

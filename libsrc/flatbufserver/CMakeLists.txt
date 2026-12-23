@@ -13,8 +13,9 @@ if(ENABLE_FLATBUF_CONNECT)
 	)
 
 	target_link_libraries(flatbufconnect
-		hyperion-utils
-		FlatBuffers
+		PUBLIC
+			hyperion-utils
+			FlatBuffers
 	)
 
 	target_include_directories(flatbufconnect PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
@@ -30,13 +31,15 @@ if(ENABLE_FLATBUF_SERVER)
 	)
 
 	target_link_libraries(flatbufserver
-		hyperion-utils
-		FlatBuffers
+		PUBLIC
+			hyperion-utils
+		PRIVATE
+			FlatBuffers
 	)
 
 	target_include_directories(flatbufserver PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 
 	if(ENABLE_MDNS)
-		target_link_libraries(flatbufserver mdns)
+		target_link_libraries(flatbufserver PRIVATE mdns)
 	endif()
 endif()

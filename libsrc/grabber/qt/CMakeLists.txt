@@ -6,5 +6,6 @@ add_library(qt-grabber
 )
 
 target_link_libraries(qt-grabber
-	grabber-base
+	PUBLIC
+		grabber-base
 )

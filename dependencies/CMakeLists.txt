@@ -27,7 +27,7 @@ endif()
 # =============================================================================
 
 if(ENABLE_DEV_USB_HID OR ENABLE_DEV_FTDI)
-	if(USE_SYSTEM_LIBUSB_LIBS OR USE_PRE_BUILT_DEP)
+	if(USE_SYSTEM_LIBUSB_LIBS OR USE_PRE_BUILT_DEPS)
 		find_package(LibUSB REQUIRED)
 	endif()
 

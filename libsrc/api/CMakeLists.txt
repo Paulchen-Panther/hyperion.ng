@@ -15,29 +15,37 @@ add_library(hyperion-api
 
 if(ENABLE_DX)
 	include_directories(${DIRECTX9_INCLUDE_DIRS})
-	target_link_libraries(hyperion-api ${DIRECTX9_LIBRARIES})
+	target_link_libraries(hyperion-api PRIVATE ${DIRECTX9_LIBRARIES})
 endif(ENABLE_DX)
 
 if(ENABLE_DRM)
 	include_directories(${LIBDRM_INCLUDE_DIRS})
-	target_link_libraries(hyperion-api drm-grabber)
+	target_link_libraries(hyperion-api PRIVATE drm-grabber)
 endif(ENABLE_DRM)
 
+if(ENABLE_MDNS)
+	target_link_libraries(hyperion-api PRIVATE mdns)
+else()
+	target_link_libraries(hyperion-api PRIVATE ssdp)
+endif()
+
 target_link_libraries(hyperion-api
-	hyperion
-	hyperion-utils
-	$<$<BOOL:${ENABLE_AMLOGIC}>:amlogic-grabber>
-	$<$<BOOL:${ENABLE_DISPMANX}>:dispmanx-grabber>
-	$<$<BOOL:${ENABLE_DX}>:directx-grabber>
-	$<$<BOOL:${ENABLE_DDA}>:dda-grabber>
-	$<$<AND:$<BOOL:${ENABLE_FB}>,$<NOT:$<BOOL:${ENABLE_AMLOGIC}>>>:framebuffer-grabber>
-	$<$<BOOL:${ENABLE_MF}>:mf-grabber>
-	$<$<BOOL:${ENABLE_OSX}>:osx-grabber>
-	$<$<BOOL:${ENABLE_QT}>:qt-grabber>
-	$<$<BOOL:${ENABLE_V4L2}>:v4l2-grabber>
-	$<$<BOOL:${ENABLE_X11}>:x11-grabber>
-	$<$<BOOL:${ENABLE_XCB}>:xcb-grabber>
-	$<$<BOOL:${ENABLE_WAYLAND}>:wayland-grabber>
-	$<$<BOOL:${ENABLE_GAMESCOPE}>:gamescope-grabber>
-	$<$<BOOL:${ENABLE_AUDIO}>:audio-grabber>
+	PUBLIC
+		hyperion
+		hyperion-utils
+	PRIVATE
+		$<$<BOOL:${ENABLE_AMLOGIC}>:amlogic-grabber>
+		$<$<BOOL:${ENABLE_DISPMANX}>:dispmanx-grabber>
+		$<$<BOOL:${ENABLE_DX}>:directx-grabber>
+		$<$<BOOL:${ENABLE_DDA}>:dda-grabber>
+		$<$<AND:$<BOOL:${ENABLE_FB}>,$<NOT:$<BOOL:${ENABLE_AMLOGIC}>>>:framebuffer-grabber>
+		$<$<BOOL:${ENABLE_MF}>:mf-grabber>
+		$<$<BOOL:${ENABLE_OSX}>:osx-grabber>
+		$<$<BOOL:${ENABLE_QT}>:qt-grabber>
+		$<$<BOOL:${ENABLE_V4L2}>:v4l2-grabber>
+		$<$<BOOL:${ENABLE_X11}>:x11-grabber>
+		$<$<BOOL:${ENABLE_XCB}>:xcb-grabber>
+		$<$<BOOL:${ENABLE_WAYLAND}>:wayland-grabber>
+		$<$<BOOL:${ENABLE_GAMESCOPE}>:gamescope-grabber>
+		$<$<BOOL:${ENABLE_AUDIO}>:audio-grabber>
 )

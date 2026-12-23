@@ -7,8 +7,10 @@ add_library(dda-grabber
 )
 
 target_link_libraries(dda-grabber
-	grabber-base
-	d3d11.lib
-	dxgi.lib
-	d2d1.lib
+	PUBLIC
+		grabber-base
+	PRIVATE
+		d3d11.lib
+		dxgi.lib
+		d2d1.lib
 )

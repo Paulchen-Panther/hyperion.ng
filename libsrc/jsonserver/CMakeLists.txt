@@ -6,11 +6,13 @@ add_library(jsonserver
 )
 
 target_link_libraries(jsonserver
-	hyperion-api
-	hyperion-utils
-	hyperion
+	PUBLIC
+		hyperion-utils
+	PRIVATE
+		hyperion-api
+		hyperion
 )
 
 if(ENABLE_MDNS)
-	target_link_libraries(jsonserver mdns)
+	target_link_libraries(jsonserver PRIVATE mdns)
 endif()

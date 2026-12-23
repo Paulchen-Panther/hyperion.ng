@@ -16,6 +16,8 @@ add_library(database
 )
 
 target_link_libraries(database
-	hyperion-utils
-	Qt${QT_VERSION_MAJOR}::Sql
+	PUBLIC
+		hyperion-utils
+	PRIVATE
+		Qt${QT_VERSION_MAJOR}::Sql
 )

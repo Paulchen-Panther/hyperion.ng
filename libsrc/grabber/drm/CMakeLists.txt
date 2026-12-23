@@ -13,7 +13,9 @@ target_include_directories(drm-grabber
 )
 
 target_link_libraries(drm-grabber
-	grabber-base
-	${LIBDRM_LIBRARIES}
+	PUBLIC
+		grabber-base
+	PRIVATE
+		${LIBDRM_LIBRARIES}
 )
 

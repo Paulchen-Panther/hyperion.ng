@@ -98,19 +98,21 @@ add_library(leddevice
 )
 
 target_link_libraries(leddevice
-	hyperion-interface
-	hyperion-utils
+	PUBLIC
+		hyperion-interface
+		hyperion-utils
 )
 
 if(WIN32)
-	target_link_libraries(leddevice ws2_32)
+	target_link_libraries(leddevice PRIVATE ws2_32)
 endif()
 
 if(ENABLE_DEV_NETWORK)
 	target_link_libraries(leddevice
-		Qt${QT_VERSION_MAJOR}::Network
-		ssdp
-		MbedTLS
+		PRIVATE
+			Qt${QT_VERSION_MAJOR}::Network
+			ssdp
+			MbedTLS
 	)
 
 	if(TARGET MbedTLS)
@@ -130,16 +132,16 @@ if(ENABLE_DEV_NETWORK)
 endif()
 
 if(ENABLE_DEV_SERIAL)
-	target_link_libraries(leddevice Qt${QT_VERSION_MAJOR}::SerialPort)
+	target_link_libraries(leddevice PRIVATE Qt${QT_VERSION_MAJOR}::SerialPort)
 endif()
 
 if(ENABLE_DEV_TINKERFORGE)
-	target_link_libraries(leddevice tinkerforge)
+	target_link_libraries(leddevice PRIVATE tinkerforge)
 endif()
 
 if(ENABLE_DEV_WS281XPWM)
 	target_include_directories(leddevice PUBLIC "${CMAKE_SOURCE_DIR}/dependencies/external/rpi_ws281x")
-	target_link_libraries(leddevice ws2811)
+	target_link_libraries(leddevice PRIVATE ws2811)
 endif()
 
 if(ENABLE_DEV_USB_HID)
@@ -150,10 +152,11 @@ if(ENABLE_DEV_USB_HID)
 	endif()
 
 	target_link_libraries(leddevice
-		${SECURITY}
-		${CMAKE_THREAD_LIBS_INIT}
-		usb-1.0
-		hidapi
+		PRIVATE
+			${SECURITY}
+			${CMAKE_THREAD_LIBS_INIT}
+			usb-1.0
+			hidapi
 	)
 
 	if(NOT WIN32)
@@ -169,19 +172,19 @@ if(ENABLE_DEV_USB_HID)
 			}
 			" GLIBC_HAS_CLOCK_GETTIME)
 		if(NOT GLIBC_HAS_CLOCK_GETTIME)
-			target_link_libraries(leddevice rt)
+			target_link_libraries(leddevice PRIVATE rt)
 		endif()
 	endif()
 endif()
 
 if(ENABLE_MDNS)
- 	target_link_libraries(leddevice mdns)
+ 	target_link_libraries(leddevice PRIVATE mdns)
 endif()
 
 if(ENABLE_DEV_FTDI)
-	target_link_libraries(leddevice libftdi usb-1.0)
+	target_link_libraries(leddevice PRIVATE libftdi usb-1.0)
 endif()
 
 if(UNIX AND NOT APPLE)
-	target_link_libraries(leddevice atomic)
+	target_link_libraries(leddevice PRIVATE atomic)
 endif()

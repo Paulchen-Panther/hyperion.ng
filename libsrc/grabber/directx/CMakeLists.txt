@@ -8,6 +8,8 @@ add_library(directx-grabber
 )
 
 target_link_libraries(directx-grabber
-	grabber-base
-	directx9
+	PUBLIC
+		grabber-base
+	PRIVATE
+		directx9
 )

@@ -10,9 +10,10 @@ add_library(protoclient
 )
 
 target_link_libraries(protoclient
-	hyperion-utils
-	ProtoBuf
-	Qt${QT_VERSION_MAJOR}::Gui
+	PUBLIC
+		hyperion-utils
+		ProtoBuf
+		Qt${QT_VERSION_MAJOR}::Gui
 )
 
 target_include_directories(protoclient PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
@@ -23,13 +24,15 @@ add_library(protoserver
 )
 
 target_link_libraries(protoserver
-	hyperion-utils
-	protoclient
-	Qt${QT_VERSION_MAJOR}::Gui
+	PUBLIC
+		hyperion-utils
+	PRIVATE
+		protoclient
+		Qt${QT_VERSION_MAJOR}::Gui
 )
 
 target_include_directories(protoserver PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 
 if(ENABLE_MDNS)
-	target_link_libraries(protoserver mdns)
+	target_link_libraries(protoserver PRIVATE mdns)
 endif()

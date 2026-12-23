@@ -12,6 +12,8 @@ add_library(cechandler
 )
 
 target_link_libraries(cechandler
-	Qt${QT_VERSION_MAJOR}::Core
-	${CMAKE_DL_LIBS}
+	PUBLIC
+		Qt${QT_VERSION_MAJOR}::Core
+	PRIVATE
+		${CMAKE_DL_LIBS}
 )

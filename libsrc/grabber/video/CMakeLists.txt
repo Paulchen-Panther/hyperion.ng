@@ -26,7 +26,8 @@ if(ENABLE_V4L2 OR ENABLE_MF)
 	)
 
 	target_link_libraries(${PROJECT_NAME}
-		grabber-base
+		PUBLIC
+			grabber-base
 	)
 
 	if(ENABLE_MF AND USE_PRE_BUILT_DEPS)
@@ -36,7 +37,7 @@ if(ENABLE_V4L2 OR ENABLE_MF)
 	find_package(TurboJPEG)
 	if(TurboJPEG_FOUND AND TARGET turbojpeg)
 		target_compile_definitions(${PROJECT_NAME} PRIVATE HAVE_TURBO_JPEG)
-		target_link_libraries(${PROJECT_NAME} turbojpeg)
+		target_link_libraries(${PROJECT_NAME} PUBLIC turbojpeg)
 	else ()
 		message(STATUS "TurboJPEG library not found, MJPEG camera format won't work.")
 	endif()
